@@ -113,14 +113,16 @@ def exercise_live_catalog(base, doc, get, loopback):
     $d = ['name'=>'Fixture','phone'=>'+79991234567','consent'=>true,
           'consentVersion'=>DomLead\\CONSENT_VERSION,'lotId'=>$argv[2]];
     foreach (array_slice($argv,3) as $expected) {
+        $d['catalogVersion'] = \\DomCatalog\\current()['version'];
+        if ($expected === 'unversioned') unset($d['catalogVersion']);
         if ($expected === 'legacy') unset($d['lotPrice']); else $d['lotPrice'] = (int)$expected;
         try { $v = DomLead\\validate(json_encode($d)); echo $v['lot']['price_rub']; }
         catch (DomLead\\Rejection $r) { echo $r->status.':'.$r->reason; }
         echo PHP_EOL;
     }
     """
-    result = subprocess.check_output([php_cli,'-r',program,str(doc),lots[0]['id'],'legacy',str(original_price),str(lots[0]['price_rub'])])
-    assert result.decode().splitlines() == ['409:catalog_reload_required', '409:catalog_price_changed', str(lots[0]['price_rub'])]
+    result = subprocess.check_output([php_cli,'-r',program,str(doc),lots[0]['id'],'unversioned','legacy',str(original_price),str(lots[0]['price_rub'])])
+    assert result.decode().splitlines() == ['409:catalog_reload_required', '409:catalog_reload_required', '409:catalog_price_changed', str(lots[0]['price_rub'])]
     state['source_ok'] = False
     store.save(state)
     code, headers, body = get(core.ORIGIN+'/')

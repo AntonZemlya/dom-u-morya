@@ -893,7 +893,6 @@ footer.finale-footer{background:#21373c;color:#e5e9e2;border:0;padding:0}
 .contact-panorama-copy{position:relative;z-index:1}
 #contact .contact-style-5{font:400 clamp(32px,3.5vw,48px)/1.12 Newsreader,Georgia,serif;letter-spacing:-.02em;margin-bottom:16px;max-width:22ch}
 #contact .contact-style-6{font:400 15px/1.7 Sora,Arial,sans-serif;max-width:34ch;color:#fff8ea}
-.contact-form-link{font:400 12px/1.5 Sora,Arial,sans-serif;border-bottom:1px solid #e9d4a9;color:#fff8ea;min-height:44px;display:inline-flex;align-items:center;gap:28px;margin-top:18px;text-decoration:none}
 #contact .contact-direct{grid-column:1;grid-row:2;align-self:start;padding-top:28px}
 #contact #contact-form-area{grid-column:2;grid-row:2}
 #contact .request-form{padding:32px;gap:20px;height:auto}
@@ -1051,3 +1050,7 @@ footer.finale-footer{background:#21373c;color:#e5e9e2;border:0;padding:0}
 }
 @media(max-height:500px) and (min-width:601px){#lightbox .lightbox-inner{grid-template-rows:52px 44px minmax(0,1fr) 52px 40px}}
 @media(prefers-reduced-motion:reduce){#lightbox .lightbox-arrow{transition:none}}
+
+/* Header request link lands directly on the form, below the fixed header. */
+#request-form{scroll-margin-top:108px}
+@media(max-width:699px){#request-form{scroll-margin-top:84px}}

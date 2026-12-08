@@ -42,6 +42,20 @@ try{
  $link=$base.'/link';symlink($dir,$link);reject(fn()=>analytics_db($link),'Symlink directory');
  $other=$base.'/other';mkdir($other,0700);symlink($dir.'/metrica-consent.sqlite3',$other.'/metrica-consent.sqlite3');reject(fn()=>analytics_db($other),'Symlink database');
  chmod($dir,0755);clearstatcache();reject(fn()=>analytics_db($dir),'Unsafe dir');chmod($dir,0700);clearstatcache();
+ // A confirmed v2 receipt keeps its original dates and archived hash; v2 cannot grant anew.
+ $oldDir=$base.'/edition';mkdir($oldDir,0700);
+ $prior=analytics_store($oldDir,$payload,$now);
+ $d=analytics_db($oldDir);
+ analytics_statement($d,'UPDATE analytics_receipts SET consent_version=:version, document_sha256=:doc, purge_at_ms=:purge',
+     ['version'=>ANALYTICS_PREVIOUS_VERSION,'doc'=>ANALYTICS_PREVIOUS_SHA,'purge'=>$prior['expiresAt']+30*86400000]);
+ $d->close();
+ $oldValidate=array_replace($validate,['consentVersion'=>ANALYTICS_PREVIOUS_VERSION]);
+ $carried=analytics_store($oldDir,$oldValidate,$now+179*86400000);
+ check($carried['receivedAt']===$now&&$carried['expiresAt']===$prior['expiresAt']
+     &&$carried['documentSha256']===ANALYTICS_PREVIOUS_SHA,'v2 receipt keeps original dates and document');
+ reject(fn()=>analytics_store($oldDir,array_replace($payload,['consentVersion'=>ANALYTICS_PREVIOUS_VERSION]),$now),'v2 tab cannot grant v3');
+ analytics_store($oldDir,array_replace($oldValidate,['action'=>'withdraw']),$now+1);
+ reject(fn()=>analytics_store($oldDir,$oldValidate,$now+2),'v2 tab can withdraw after upgrade');
  // Concurrent duplicate grants share one committed row and original receipt.
  $parallel=$base.'/parallel';mkdir($parallel,0700);$workers=[];
  for($i=0;$i<2;$i++){$pipes=[];$process=proc_open([PHP_BINARY,'-n',__FILE__,'--worker',$parallel,json_encode($payload),(string)$now],[0=>['pipe','r'],1=>['pipe','w'],2=>['pipe','w']],$pipes);fclose($pipes[0]);$workers[]=[$process,$pipes];}

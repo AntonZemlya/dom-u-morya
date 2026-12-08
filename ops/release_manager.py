@@ -280,7 +280,7 @@ def main():
     p.add_argument('--policy',default=str(ROOT/'ops/release-policy.json'));p.add_argument('--quota-evidence')
     p.add_argument('--dry-run',action='store_true');p.add_argument('--certificate');p.add_argument('--destination')
     p.add_argument('--publisher-runtime-migration', action='store_true',
-                   help='review the one pinned lead-protection archive on the live publisher baseline')
+                   help='review an exact pinned archive on the live publisher baseline')
     a=p.parse_args();policy=load(a.policy)
     ensure(not a.publisher_runtime_migration or (a.group == 'release' and a.command in ('preflight','plan')),
            '--publisher-runtime-migration is only for preflight and plan; apply uses the approved plan')

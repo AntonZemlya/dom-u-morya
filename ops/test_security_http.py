@@ -126,7 +126,11 @@ def run():
             files={str(p.relative_to(ROOT/'dist')):p.read_bytes() for p in (ROOT/'dist').rglob('*') if p.is_file()}
             # This archived worker still tests its frozen v1 publication/rollback.
             # The current policy is exercised by test_url_redirects_http.py.
-            for name in ('index.php', 'api/catalog-view.php', 'api/catalog-plan.php'):
+            for name in (
+                'index.php', 'api/catalog-view.php', 'api/catalog-plan.php', 'lead-captcha.js',
+                'api/lead-delivery.php', 'api/lead-operations.php', 'api/lead-relay.php',
+                'api/lead-relay-rpc.php', 'api/lead-worker.php', 'api/lead-report.php', 'api/lead-reporting.php',
+            ):
                 files.pop(name, None)
             files['api/lead-core.php'] = subprocess.check_output(
                 ['git','show','1e3ecac8d72034d9ce4bc8a71b365796e5d07a59:api/lead-core.php'], cwd=ROOT)

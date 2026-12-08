@@ -29,12 +29,12 @@ try {
     check($mails[0]['subject']==='ЖК «Дом у моря» — новая заявка'); check(!str_contains($mails[0]['body'],$one['id']));
     $audit=array_values(json_decode(file_get_contents($dir.'/state.json'),true)['items'])[0];
     check($audit['created']===$now && $audit['consentVersion']===DomLead\CONSENT_VERSION && $audit['id']===$one['id']);
-    check(request([])===$one); check(count($mails)===1);
+    check(request([])===($one+['duplicate'=>true])); check(count($mails)===1);
     $state=json_decode(file_get_contents($dir.'/state.json'),true);
     $state['items']['expired']=['expires'=>$now-1];
     file_put_contents($dir.'/state.json',json_encode($state));
     request([]);check(!isset(json_decode(file_get_contents($dir.'/state.json'),true)['items']['expired']));
-    check(request([],['HTTP_IDEMPOTENCY_KEY'=>str_repeat('b',32)])===$one); check(count($mails)===1);
+    check(request([],['HTTP_IDEMPOTENCY_KEY'=>str_repeat('b',32)])===($one+['duplicate'=>true])); check(count($mails)===1);
     error(409,fn()=>request(['name'=>'Другое имя']));
     error(422,fn()=>request(['consent'=>false])); error(422,fn()=>request(['consent'=>'true']));
     error(422,fn()=>request(['consentVersion'=>'2026-10-27']));

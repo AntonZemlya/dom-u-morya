@@ -965,20 +965,21 @@ async function handleSubmit(){
   state.formBusy = true;
   updateForm();
   status.textContent = 'Передаём запрос на обработку…';
-  const controller = new AbortController();
-  const timer = setTimeout(()=>controller.abort(), 12000);
+  const captcha = await import('./lead-captcha.js').catch(() => null);
   let failureMessage = 'Ответ сервера не подтвердил приём. Позвоните или напишите агентству.';
   try {
-    const response = await fetch('api/lead.php', {method:'POST', credentials:'same-origin', cache:'no-store',
+    if (!captcha) throw new Error('captcha_unavailable');
+    const response = await captcha.submitWithCaptcha(document.getElementById('request-form'), attempt, () => state.captcha, token =>
+      fetch('api/lead.php', {method:'POST', credentials:'same-origin', cache:'no-store',
       headers:{'Content-Type':'application/json','X-Lead-Request':'1','Idempotency-Key':attempt.key},
-      body:attempt.payload, signal:controller.signal});
+      body:JSON.stringify(token ? {...payload, captchaToken:token} : payload), signal:AbortSignal.timeout(12000)}));
     const result = await response.json();
     if (response.status !== 202 || result.ok !== true || !/^\d{8}-[a-f0-9]{16}$/.test(result.id)) {
       const messages = {422:'Проверьте имя, телефон, выбранную квартиру и отдельное согласие.',
         429:'Слишком много попыток. Попробуйте через 10 минут или позвоните агентству.',
         409:'Повторная отправка остановлена. Уточните приём запроса по телефону агентства.',
         503:'Приём через форму временно недоступен. Позвоните или напишите агентству.'};
-      failureMessage = {
+      failureMessage = captcha.captchaMessages[result.error] || {
         catalog_reload_required: 'Обновите страницу перед отправкой заявки на квартиру или свяжитесь с агентством.',
         price_mismatch: 'Стоимость в расчёте отличается от цены квартиры. Обновите страницу и проверьте условия.',
         catalog_price_changed: 'Цена или наличие квартиры изменились. Обновите страницу и проверьте предложение перед отправкой.',
@@ -987,16 +988,16 @@ async function handleSubmit(){
       throw new Error('rejected');
     }
     status.textContent = 'Запрос принят на обработку. Номер: ' + result.id + '. Агентство свяжется с вами по указанным контактам.';
-    if(!attempt.analyticsEmitted){attempt.analyticsEmitted=true;document.dispatchEvent(new Event('dom:lead-accepted'));}
+    if (result.delivery === 'pending') status.textContent = 'Заявка принята. Доставка уведомлений продолжается. Номер: ' + result.id + '.';
+    if(!result.duplicate && !attempt.analyticsEmitted){attempt.analyticsEmitted=true;document.dispatchEvent(new Event('dom:lead-accepted'));}
     state.consent = false;
     state.blurred.consent = false; // The post-success reset must not show a new consent error.
     document.getElementById('consent-input').checked = false;
   } catch (error) {
     status.textContent = error.name === 'AbortError' || error instanceof TypeError
       ? 'Не удалось подтвердить приём. Повторите без изменения полей или позвоните агентству.'
-      : failureMessage;
+      : (captcha?.captchaMessages[error.message] || (error.message === 'captcha_unavailable' ? 'Сервис проверки временно недоступен. Попробуйте позже.' : failureMessage));
   } finally {
-    clearTimeout(timer);
     state.formBusy = false;
     updateForm();
     status.focus();
@@ -1047,6 +1048,7 @@ function renderContactArea(){
   const timer = setTimeout(()=>controller.abort(), 5000);
   fetch('api/form-status.php', {cache:'no-store', credentials:'same-origin', signal:controller.signal})
     .then(r=>r.ok ? r.json() : null).then(result=>{
+      state.captcha = {captchaRequired: result?.captchaRequired === true, siteKey: result?.siteKey};
       state.formEnabled = result?.enabled === true && result.consentVersion === '2026-10-31';
       // Keep the disabled/no-JS fallback, but no redundant explanation on an active form.
       document.getElementById('form-availability').hidden = state.formEnabled;

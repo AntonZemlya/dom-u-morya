@@ -44,16 +44,29 @@ function smtpReady(array $cfg): bool {
 }
 
 /** Only final SMTP DATA acknowledgement is success. Exceptions are deliberately opaque. */
-function smtpTransport(array $m, array $cfg, bool $controlOnly = false, ?callable $beforeData = null): bool {
+function smtpTransport(array $m, array $cfg, bool $controlOnly = false, ?callable $beforeData = null, bool $reportState = false): bool|string {
     $mail = null;
+    $connection = null;
     try {
         [$host, $port, $tls] = smtpSettings($cfg);
         smtpRuntime($cfg);
         $mail = new \PHPMailer\PHPMailer\PHPMailer(true);
         // PHPMailer normally sends DATA to accepted recipients even if another RCPT fails.
         // Abort that transaction before DATA; never deliver a partial To/BCC envelope.
-        $mail->setSMTPInstance(new class($controlOnly ? $beforeData : null) extends \PHPMailer\PHPMailer\SMTP {
+        $connection = new class($controlOnly ? $beforeData : null) extends \PHPMailer\PHPMailer\SMTP {
+            public bool $finalData = false;
+            public bool $rejectedData = false;
+
             public function __construct(private $beforeData) {}
+
+            protected function sendCommand($command, $commandstring, $expect) {
+                if ($command === 'DATA END') $this->finalData = true;
+                $result = parent::sendCommand($command, $commandstring, $expect);
+                if ($command === 'DATA END' && !$result) {
+                    $this->rejectedData = (bool)preg_match('/\A[45][0-9]{2}[ -]/', $this->getLastReply());
+                }
+                return $result;
+            }
 
             public function data($msg_data) {
                 if ($this->beforeData !== null) ($this->beforeData)();
@@ -67,7 +80,8 @@ function smtpTransport(array $m, array $cfg, bool $controlOnly = false, ?callabl
                 }
                 return true;
             }
-        });
+        };
+        $mail->setSMTPInstance($connection);
         $mail->isSMTP();
         $mail->Host = $host;
         $mail->Port = $port;
@@ -102,9 +116,12 @@ function smtpTransport(array $m, array $cfg, bool $controlOnly = false, ?callabl
         $mail->Subject = $m['subject'];
         $mail->Body = $m['body'];
         $mail->MessageID = '<'.$m['id'].'@zhk-dom-umorya.ru>';
-        return $mail->send();
-    } catch (\Throwable) { return false; }
+        if ($mail->send()) return $reportState ? 'accepted' : true;
+    } catch (\Throwable) {
+        // Visitor content and transport details are not part of the result.
+    }
     finally { if ($mail) $mail->smtpClose(); }
+    return $reportState ? ($connection?->finalData && !$connection->rejectedData ? 'uncertain' : 'failed') : false;
 }
 
 if (realpath($_SERVER['SCRIPT_FILENAME'] ?? '') === __FILE__) { http_response_code(404); exit; }

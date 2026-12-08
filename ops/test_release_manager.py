@@ -343,7 +343,7 @@ class Lifecycle(unittest.TestCase):
         self.attest_fixture(result, manifest)
         return raw,manifest,result
 
-    def attest_fixture(self, review, manifest):
+    def attest_fixture(self, review, manifest, catalog_snapshot=None):
         plan, go = review['plan'], review['go']
         state = self.m.http_state(plan, go)
         evidence = dict(status='PASS', package_sha256=plan['package_sha256'], profile='full',
@@ -351,6 +351,8 @@ class Lifecycle(unittest.TestCase):
                         verified_files=len(c.http_files(manifest, plan, 'full')),
                         public_static_files_verified=True, no_post=True,
                         redirect_matrix=dict(status='PASS', cases=236))
+        if catalog_snapshot:
+            evidence['catalog_snapshot'] = catalog_snapshot
         self.m.attest(plan, go, state, evidence)
 
     def assert_protected(self):
@@ -608,6 +610,139 @@ class Lifecycle(unittest.TestCase):
         state.write_bytes(b'not valid JSON')
         with self.assertRaisesRegex(RuntimeError, 'Unrecognized catalog state'):
             self.plan('publisher-corrupt-state', extra=public)
+
+    def publisher_migration(self):
+        public = {name: b'installed publisher application' for name in c.CATALOG_RUNTIME_FILES | c.PUBLISHER_RUNTIME_LEGAL}
+        public['.htaccess'] = self.catalog_guard
+        self.verified('publisher-current', extra=public)
+        self.baseline = self.m.snapshot(self.identity)
+        self.catalog = self.private/'catalog-sync-v1'
+        for directory in (self.catalog, self.catalog/'snapshots', self.catalog/'media', self.catalog/'publisher-transactions'):
+            directory.mkdir(mode=0o700)
+        c.atomic(self.catalog/'sync.lock', b'')
+        c.atomic(self.catalog/'media/layout.svg', b'published plan')
+        c.atomic(self.catalog/'publisher-transactions/receipt.json', b'publisher history')
+        self.advance_pub(1)
+        candidate = {**public, 'index.html': b'candidate landing', 'api/lead-core.php': b'loads lead delivery',
+                     'script.js': b'imports captcha', 'api/lead-delivery.php': b'lead delivery', 'lead-captcha.js': b'captcha'}
+        raw, manifest = self.package(extra=candidate)
+        pinned = patch.multiple(c, PUBLISHER_RUNTIME_COMMIT=manifest['commit'], PUBLISHER_RUNTIME_PACKAGE=c.sha(raw),
+                                PUBLISHER_RUNTIME_BASELINE={n: c.sha(public[n]) for n in c.PUBLISHER_RUNTIME_BASELINE})
+        pinned.start()
+        self.addCleanup(pinned.stop)
+        return raw, manifest
+
+    def advance_pub(self, price):
+        raw = c.canonical({'schema': 1, 'lots': [{'id': '1', 'price': price}]})
+        active = c.sha(raw)
+        c.atomic(self.catalog/'snapshots'/(active+'.json'), raw)
+        path = self.catalog/'state.json'
+        previous = json.loads(path.read_bytes())['history'] if path.exists() else []
+        c.atomic(path, c.canonical(dict(schema=1, active=active, publisher_owner='publisher',
+                                       source_ok=True, history=[active]+previous)))
+
+    def catalog_bytes(self):
+        return {p.relative_to(self.catalog).as_posix(): p.read_bytes() for p in self.catalog.rglob('*') if p.is_file()}
+
+    def test_reviewed_publisher_apply_backup_and_rollback_preserve_later_catalog(self):
+        raw, manifest = self.publisher_migration()
+        catalog_before = self.catalog_bytes()
+        with self.assertRaisesRegex(RuntimeError, 'separate reviewed migration'):
+            self.m.plan('ordinary', manifest, c.sha(raw), len(raw))
+        review = self.m.plan('publisher-runtime', manifest, c.sha(raw), len(raw), publisher_runtime=True)
+        plan = review['plan']
+        self.assertEqual(plan['publisher_runtime_migration'], self.m.publisher_runtime_state())
+        self.assertEqual(plan['http_verification']['profile'], 'full')
+
+        def ordered_publish(name, data):
+            if name in c.PUBLISHER_RUNTIME_BASELINE:
+                self.assertTrue((self.doc/'api/lead-delivery.php').is_file())
+                self.assertTrue((self.doc/'lead-captcha.js').is_file())
+                with self.assertRaisesRegex(RuntimeError, 'Concurrent catalog'):
+                    with self.m.lock(publisher_runtime=True):
+                        self.fail('Writer lock was not held')
+            original(name, data)
+
+        original = self.m.publish
+        with patch.object(self.m, 'publish', side_effect=ordered_publish):
+            result = self.m.apply(raw, plan, review['go'])
+        self.assertEqual(result['phase'], 'awaiting_http_verify')
+        run = self.m.run('publisher-runtime')
+        _, files = self.m.verify_backup(run)
+        self.assertFalse(any('catalog-sync-v1' in name for name in files))
+        self.assertEqual(self.catalog_bytes(), catalog_before)
+        self.attest_fixture(review, manifest, catalog_snapshot=self.m.publisher_runtime_state()['active_sha256'])
+        self.advance_pub(2)
+        (self.private/'state/state.json').write_bytes(b'new lead after migration')
+        stale_rollback = self.m.rollback_plan(run.name)
+        self.advance_pub(3)
+        latest = self.catalog_bytes()
+        with self.assertRaisesRegex(RuntimeError, 'Rollback plan drift'):
+            self.m.rollback(stale_rollback['plan'], stale_rollback['go'])
+        rollback = self.m.rollback_plan(run.name)
+        self.assertNotEqual(rollback['plan']['publisher_runtime_migration'], plan['publisher_runtime_migration'])
+
+        safe_unlink = c.safe_unlink
+        def ordered_rollback(path):
+            if path.name in ('lead-delivery.php','lead-captcha.js'):
+                for name, old_sha in c.PUBLISHER_RUNTIME_BASELINE.items():
+                    self.assertEqual(c.sha((self.doc/name).read_bytes()), old_sha)
+            safe_unlink(path)
+
+        with patch.object(c, 'safe_unlink', side_effect=ordered_rollback):
+            self.assertFalse(self.m.rollback(rollback['plan'], rollback['go'])['mutable_state_restored'])
+        self.assertEqual(self.catalog_bytes(), latest)
+        self.assertEqual(self.m.snapshot(self.identity), self.baseline)
+        self.assertEqual((self.private/'state/state.json').read_bytes(), b'new lead after migration')
+
+    def test_reviewed_publisher_rejects_mismatches_and_concurrent_publication(self):
+        raw, manifest = self.publisher_migration()
+        plan = self.m.plan('reviewed', manifest, c.sha(raw), len(raw), publisher_runtime=True)
+        with self.assertRaisesRegex(RuntimeError, 'exact reviewed commit and archive'):
+            self.m.plan('wrong-archive', manifest, 'c'*64, len(raw), publisher_runtime=True)
+        for path, error in (('privacy.html', 'preserve the legal documents'),
+                            ('api/catalog-view.php', 'separate reviewed migration')):
+            changed = copy.deepcopy(manifest)
+            changed['files']['public/'+path] = 'c'*64
+            with self.assertRaisesRegex(RuntimeError, error):
+                self.m.preflight(changed, len(raw), publisher_runtime=True, package_sha=c.sha(raw))
+        with self.m.file_lock(self.catalog/'sync.lock', create=False, busy='fixture'):
+            with self.assertRaisesRegex(RuntimeError, 'Concurrent catalog publication'):
+                self.m.apply(raw, plan['plan'], plan['go'])
+        self.advance_pub(2)
+        with self.assertRaisesRegex(RuntimeError, 'Drift'):
+            self.m.apply(raw, plan['plan'], plan['go'])
+        path = self.catalog/'state.json'
+        state = json.loads(path.read_bytes())
+        c.atomic(path, c.canonical(dict(state, publisher_pending='transaction')))
+        with self.assertRaisesRegex(RuntimeError, 'Unfinished catalog publication'):
+            self.m.plan('pending', manifest, c.sha(raw), len(raw), publisher_runtime=True)
+        self.assertFalse(self.m.run('reviewed').exists())
+        self.assertEqual(self.m.snapshot(self.identity), self.baseline)
+
+    def test_reviewed_publisher_auto_rollback_after_partial_publication(self):
+        raw, manifest = self.publisher_migration()
+        review = self.m.plan('publisher-runtime-failure', manifest, c.sha(raw), len(raw), publisher_runtime=True)
+        catalog_before = self.catalog_bytes()
+        original = self.m.publish
+
+        def fail_index(name, data):
+            if name == 'index.html':
+                raise OSError('synthetic publication failure')
+            original(name, data)
+
+        with patch.object(self.m, 'publish', side_effect=fail_index):
+            with self.assertRaisesRegex(RuntimeError, 'Publication failed'):
+                self.m.apply(raw, review['plan'], review['go'])
+        self.assertEqual(self.m.status('publisher-runtime-failure')['phase'], 'rolled_back')
+        self.assertEqual(self.m.snapshot(self.identity), self.baseline)
+        self.assertEqual(self.catalog_bytes(), catalog_before)
+
+    def test_reviewed_publisher_http_refuses_bundled_fallback(self):
+        public = {'.htaccess': self.catalog_guard, 'index.html': b'index new', 'script.js': b'script new'}
+        network = HTTPSFixture(public)
+        with self.assertRaisesRegex(cli.HTTPVerificationError, 'fell back to the bundled snapshot'):
+            cli.http_verify(network.manifest(), 'baseline', require_live=True, client=network.client())
 
     def test_exact_apache_migration_backup_rollback_and_target_only_packages(self):
         raw,manifest,review=self.migration_plan()

@@ -83,7 +83,7 @@ function siteSummary(string $dir, string $queue, int $start, int $end, int $now)
         foreach (['captcha_probe'=>'SmartCaptcha', 'mail'=>'Почта', 'telegram'=>'Telegram', 'maintenance'=>'Очистка'] as $stage => $label) {
             $row = $health[$stage] ?? null;
             $recent = $row && $row['ts'] >= $now - ($stage === 'maintenance' ? 9000 : 1200);
-            $passed = $recent && in_array($row['code'], ['ok', 'reachable'], true);
+            $passed = $recent && in_array($row['code'], ['ok', 'reachable', 'verified'], true);
             $unhealthy = $unhealthy || !$passed;
             $description = !$recent ? 'нет свежих данных' : (!$passed ? 'ошибка' : match ($stage) {
                 'captcha_probe' => 'API ответил на диагностический запрос',

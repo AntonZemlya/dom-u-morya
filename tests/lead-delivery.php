@@ -92,6 +92,12 @@ try {
     $journal = journal($dir);
     $seq = sql($journal,'SELECT code FROM notices ORDER BY seq')->fetchAll(PDO::FETCH_COLUMN);
     check($seq === ['incident','recovered'], 'One incident and one recovery notice');
+    for ($i=0; $i<5; $i++) SiteLeads\recordProbe($journal, $dir, 'dom-u-morya', 'mail', true);
+    check((int)sql($journal, "SELECT COUNT(*) FROM events WHERE stage='smtp_config'")->fetchColumn() === 1,
+        'Routine health samples do not push out event history');
+    for ($i=0; $i<3; $i++) SiteLeads\recordProbe($journal, $dir, 'dom-u-morya', 'captcha_probe', false);
+    check((int)sql($journal, "SELECT COUNT(*) FROM notices WHERE code='incident'")->fetchColumn() === 2,
+        'Probes detect outages without form traffic');
     sql($journal, "INSERT INTO events(ts,site,id,stage,code) VALUES(?,'test','old','form','honeypot')", [$now-15*86400]);
     $journal->exec("WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<=4200)
         INSERT INTO events(ts,site,id,stage,code) SELECT unixepoch(),'test','-','form','honeypot' FROM n");

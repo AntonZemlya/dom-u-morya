@@ -87,6 +87,21 @@ function logEvent(string $dir, string $site, string $id, string $stage, string $
     }
 }
 
+function recordProbe(PDO $journal, string $dir, string $site, string $probe, bool $healthy): void
+{
+    [$stage, $success, $failure] = match ($probe) {
+        'captcha_probe' => ['captcha_probe', 'reachable', 'unavailable'],
+        'mail' => ['smtp_config', 'ok', 'unavailable'],
+        'telegram' => ['telegram_check', 'verified', 'group_unavailable'],
+    };
+    $code = $healthy ? $success : $failure;
+    $last = sql($journal, 'SELECT code FROM health WHERE stage=?', [$probe])->fetchColumn();
+    if (!$healthy || $last !== $code) {
+        logEvent($dir, $site, '-', $stage, $code, [], $healthy);
+    }
+    sql($journal, 'INSERT OR REPLACE INTO health VALUES(?,?,?)', [$probe, time(), $code]);
+}
+
 function attemptId(string $key): string
 {
     return substr(hash('sha256', $key), 0, 20);
@@ -142,9 +157,7 @@ function worker(PDO $db, string $dir, string $site, array $cfg, callable $mail, 
         sql($journal, 'INSERT OR REPLACE INTO health VALUES(?,?,?)', [$mode, $now, 'ok']);
         if (($cfg['delivery_enabled'] ?? false) === true) {
             $health = captcha($cfg, 'operational-invalid-token', '');
-            $reachable = $health === 'captcha_rejected';
-            logEvent($dir, $site, '-', 'captcha_probe', $reachable ? 'reachable' : 'unavailable', [], $reachable);
-            sql($journal, 'INSERT OR REPLACE INTO health VALUES(?,?,?)', ['captcha_probe', $now, $reachable ? 'reachable' : 'unavailable']);
+            recordProbe($journal, $dir, $site, 'captcha_probe', $health === 'captcha_rejected');
         }
         return 0;
     }
@@ -167,9 +180,8 @@ function worker(PDO $db, string $dir, string $site, array $cfg, callable $mail, 
     };
     if ($mode === 'mail') {
         $ready = ($cfg['smtp_ready'] ?? false) === true;
-        logEvent($dir, $site, '-', 'smtp_config', $ready ? 'ok' : 'unavailable', [], $ready);
+        recordProbe($journal, $dir, $site, 'mail', $ready);
         if (!$ready) {
-            sql($journal, 'INSERT OR REPLACE INTO health VALUES(?,?,?)', [$mode, $now, 'unavailable']);
             return 1;
         }
     }
@@ -178,9 +190,8 @@ function worker(PDO $db, string $dir, string $site, array $cfg, callable $mail, 
         $last = sql($db, 'SELECT verified FROM lead_destination WHERE configured=?', [$configured])->fetchColumn();
         $chat = ($cfg['access_approved'] ?? false) === true
             ? group($cfg['bot_token'] ?? '', $last ?: $configured, $cfg['bot_username'] ?? '') : null;
-        logEvent($dir, $site, '-', 'telegram_check', $chat ? 'verified' : 'group_unavailable', [], (bool)$chat);
+        recordProbe($journal, $dir, $site, 'telegram', (bool)$chat);
         if (!$chat) {
-            sql($journal, 'INSERT OR REPLACE INTO health VALUES(?,?,?)', [$mode, $now, 'unavailable']);
             return 1;
         }
         sql($db, 'INSERT OR REPLACE INTO lead_destination VALUES(1,?,?)', [$configured, $chat]);
@@ -194,7 +205,6 @@ function worker(PDO $db, string $dir, string $site, array $cfg, callable $mail, 
         };
     }
     drain($db, $dir, $mode, $send, $record);
-    sql($journal, 'INSERT OR REPLACE INTO health VALUES(?,?,?)', [$mode, $now, 'ok']);
     return 0;
 }
 

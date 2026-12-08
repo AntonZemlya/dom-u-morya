@@ -33,6 +33,13 @@ APPROVED_HTACCESS_SHA256 = '1412dd94ca93a9942cb0f679472294925496ca12c3e4317484b0
 CATALOG_HTACCESS_SHA256 = '4fcb98daec1c53d3b5829a9731c202e614d9d83080e67a784a66014a27eb7758'
 CATALOG_PUBLIC_FILES = {'index.php', 'index.html', 'api/catalog-view.php', 'api/catalog-plan.php', 'api/lead-core.php'}
 CATALOG_RUNTIME_FILES = (CATALOG_PUBLIC_FILES - {'index.html'}) | {'script.js', 'content-model.js', 'api/lead-catalog.php'}
+PUBLISHER_RUNTIME_COMMIT = '4f4d43eaf8b06985d23a1f30842e6b7a7b2f3de6'
+PUBLISHER_RUNTIME_PACKAGE = '1de47ea3b7c351bf4c13831bb32c8b4504e66f4c03c4a359fdda8cc277cf07ea'
+PUBLISHER_RUNTIME_BASELINE = {
+    'api/lead-core.php': '066ddc05c3ab016603401a87e771f69198021785bb4d358063f689e3e7bccb66',
+    'script.js': '995baf1bc690f855a48fbe617b2d65920f3a7791dc09da196bf23da6c492eb36',
+}
+PUBLISHER_RUNTIME_LEGAL = {'privacy.html', 'consent-personal-data.html', 'consent-analytics.html'}
 RUN_FILES = {'receipt.json','package.tar.gz','manifest.json','plan.json','backup.tar.gz','backup.json'}
 BACKED_UP_PHASES = {'backed_up','publishing','awaiting_http_verify','verified',
                     'needs_rollback','rolling_back','rolled_back','recovery_required'}
@@ -371,26 +378,60 @@ class Manager:
         atomic(run / 'receipt.json', canonical(receipt))
 
     @contextlib.contextmanager
-    def lock(self):
-        mkdir(self.root)
-        lock = real(self.root / 'lock')
+    def file_lock(self, path, *, create, busy):
+        lock = real(path)
         with parent_fd(lock) as directory_fd:
-            fd = os.open(lock.name, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600,dir_fd=directory_fd)
+            fd = os.open(lock.name, os.O_RDWR | os.O_NOFOLLOW | (os.O_CREAT if create else 0),
+                         0o600, dir_fd=directory_fd)
         try:
-            ensure(stat.S_IMODE(os.fstat(fd).st_mode) == 0o600 and os.fstat(fd).st_nlink == 1, 'Unsafe lock')
+            st = os.fstat(fd)
+            ensure(stat.S_ISREG(st.st_mode) and stat.S_IMODE(st.st_mode) == 0o600
+                   and st.st_uid == os.getuid() and st.st_nlink == 1, 'Unsafe lock')
             try:
                 fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError:
-                raise RuntimeError('Concurrent manager operation: STOP')
+                raise RuntimeError(busy)
             yield
         finally:
             os.close(fd)
+
+    @contextlib.contextmanager
+    def lock(self, publisher_runtime=False):
+        with contextlib.ExitStack() as locks:
+            if publisher_runtime:
+                # Match the publisher's acquisition order. Its existing lock is never created here.
+                locks.enter_context(self.file_lock(self.private/'catalog-sync-v1'/'sync.lock',
+                    create=False, busy='Concurrent catalog publication: STOP'))
+            mkdir(self.root)
+            locks.enter_context(self.file_lock(self.root/'lock', create=True, busy='Concurrent manager operation: STOP'))
+            yield
 
     def active_catalog(self):
         state = real(self.private / 'catalog-sync-v1' / 'state.json')
         return state.exists()
 
-    def guard_catalog_target(self, target, current):
+    def publisher_runtime_state(self):
+        root = self.private/'catalog-sync-v1'
+        state_path = real(root/'state.json')
+        st = state_path.lstat()
+        ensure(stat.S_IMODE(st.st_mode) == 0o600 and st.st_uid == os.getuid()
+               and st.st_size <= 2 * 1024 * 1024, 'Unsafe publisher catalog state')
+        raw = regular(state_path)
+        state = json.loads(raw)
+        ensure(isinstance(state, dict) and state.get('schema') == 1 and state.get('publisher_owner') == 'publisher',
+               'Publisher catalog state required')
+        sha256 = state.get('active')
+        ensure(isinstance(sha256, str) and re.fullmatch('[a-f0-9]{64}', sha256), 'Invalid active catalog SHA')
+        ensure(not any(state.get(k) for k in ('started_at', 'pending_verification', 'publisher_pending')),
+               'Unfinished catalog publication: STOP')
+        snapshot = real(root/'snapshots'/(sha256+'.json'))
+        st = snapshot.lstat()
+        ensure(stat.S_IMODE(st.st_mode) == 0o600 and st.st_uid == os.getuid()
+               and st.st_size <= 8 * 1024 * 1024 and sha(regular(snapshot)) == sha256,
+               'Publisher catalog snapshot mismatch: STOP')
+        return dict(active_sha256=sha256, state_sha256=sha(raw))
+
+    def guard_catalog_target(self, target, current, *, publisher_runtime=False):
         if not self.active_catalog():
             return
         ensure(CATALOG_PUBLIC_FILES <= set(target), 'Active catalog requires all catalog routes')
@@ -403,24 +444,41 @@ class Manager:
         except (ValueError, AttributeError):
             raise RuntimeError('Unrecognized catalog state: STOP')
         if publisher_owned:
-            ensure(all(name in current and target.get(name) == current[name]['sha256'] for name in CATALOG_RUNTIME_FILES),
+            unchanged = CATALOG_RUNTIME_FILES - (set(PUBLISHER_RUNTIME_BASELINE) if publisher_runtime else set())
+            ensure(all(name in current and target.get(name) == current[name]['sha256'] for name in unchanged),
                    'Publisher catalog runtime requires a separate reviewed migration')
 
-    def preflight(self, manifest, package_bytes=0):
+    def preflight(self, manifest, package_bytes=0, *, publisher_runtime=False, package_sha=None):
         target_policy = manifest['files'].get('public/.htaccess')
         ensure(target_policy in (APPROVED_HTACCESS_SHA256, CATALOG_HTACCESS_SHA256), 'Package Apache policy changed: STOP')
         identity=manifest['runtime_identity']; snapshot=self.snapshot(identity)
+        current = snapshot['public']
+        target = {n:manifest['files'].get('public/'+n) for n in manifest['public_allowlist']}
+        catalog = None
+        if publisher_runtime:
+            ensure(manifest['commit'] == PUBLISHER_RUNTIME_COMMIT and package_sha == PUBLISHER_RUNTIME_PACKAGE,
+                   'Publisher runtime migration requires the exact reviewed commit and archive')
+            ensure(target_policy == current['.htaccess']['sha256'] == CATALOG_HTACCESS_SHA256,
+                   'Publisher runtime migration requires the existing catalog policy')
+            ensure(all(current.get(n, {}).get('sha256') == old and target.get(n) not in (None, old)
+                       for n, old in PUBLISHER_RUNTIME_BASELINE.items()), 'Publisher runtime baseline changed: STOP')
+            ensure(all(n in current and target.get(n) == current[n]['sha256'] for n in PUBLISHER_RUNTIME_LEGAL),
+                   'Publisher runtime migration must preserve the legal documents')
+            catalog = self.publisher_runtime_state()
         if self.active_catalog():
             ensure(target_policy == CATALOG_HTACCESS_SHA256, 'Active catalog requires all catalog routes')
-            self.guard_catalog_target({n:manifest['files'].get('public/'+n) for n in manifest['public_allowlist']}, snapshot['public'])
+            self.guard_catalog_target(target, current, publisher_runtime=publisher_runtime)
         # SMTP upgrades require a separate config migration; ordinary releases preserve config.
         ensure(snapshot['public']['api/smtp-manifest.php']['sha256'] == manifest['files']['public/api/smtp-manifest.php'], 'SMTP runtime migration requires separate reviewed scope')
         ensure(all(snapshot['runtime'][n]['sha256'] == manifest['files']['private/smtp-runtime/'+identity+'/'+n] for n in RUNTIME_FILES), 'Installed runtime differs from package')
         inventory = self.list_backups()
         ensure(all(r['phase'] in TERMINAL for r in inventory), 'Unfinished release: inspect status; no new deployment')
         needed = sum(v['size'] for v in snapshot['public'].values())*3 + package_bytes*2 + self.policy['reserve_bytes']
-        return dict(schema=1, domain=DOMAIN, snapshot=snapshot, snapshot_sha256=digest(snapshot),
-                    inventory=inventory, capacity=self.capacity(needed))
+        result = dict(schema=1, domain=DOMAIN, snapshot=snapshot, snapshot_sha256=digest(snapshot),
+                      inventory=inventory, capacity=self.capacity(needed))
+        if catalog:
+            result['publisher_runtime_migration'] = catalog
+        return result
 
     def verification_scope(self, baseline, changes, migration):
         if not (self.root / 'current.json').exists():
@@ -455,10 +513,10 @@ class Manager:
                                   receipt_sha256=digest(receipt), snapshot_sha256=digest(baseline),
                                   commit=old_plan['commit'], full_verified_since=full_since))
 
-    def plan(self, release_id, manifest, package_sha, package_bytes):
+    def plan(self, release_id, manifest, package_sha, package_bytes, *, publisher_runtime=False):
         validate_id(release_id)
         ensure(not self.run(release_id).exists(), 'Release ID already reserved; use status, never replay')
-        before = self.preflight(manifest, package_bytes)
+        before = self.preflight(manifest, package_bytes, publisher_runtime=publisher_runtime, package_sha=package_sha)
         current = before['snapshot']['public']; wanted = {n:manifest['files']['public/'+n] for n in manifest['public_allowlist']}
         known = set(wanted)
         if self.root.exists() and (self.root/'current.json').exists():
@@ -496,6 +554,8 @@ class Manager:
                   apache_policy_migration=migration,
                   quota_evidence_sha256=digest(self.policy.get('quota_evidence', {})),
                   http_verification=self.verification_scope(before['snapshot'], changes, migration))
+        if publisher_runtime:
+            plan['publisher_runtime_migration'] = before['publisher_runtime_migration']
         plan['sha256']=digest(plan)
         return dict(plan=plan, capacity=before['capacity'], go=self.go(plan) if changes else None)
 
@@ -614,7 +674,12 @@ class Manager:
         else:
             atomic(path,data,0o644)
 
-    def restore(self, run, receipt):
+    def assert_publisher_runtime_state(self, expected):
+        if expected is not None:
+            ensure(self.publisher_runtime_state() == expected, 'Publisher catalog state changed: STOP')
+
+    def restore(self, run, receipt, catalog=None):
+        self.assert_publisher_runtime_state(catalog)
         m,files=self.verify_backup(run);plan=json.loads(regular(run/'plan.json'));baseline=m['baseline']
         current=self.snapshot(baseline['runtime_identity']);self.protect_unchanged(baseline,current)
         expected={n:v['sha256'] for n,v in baseline['public'].items()}
@@ -630,7 +695,9 @@ class Manager:
                 ensure(actual==old, 'Unscoped drift blocks rollback')
         receipt.pop('http_progress', None)
         receipt['phase']='rolling_back';self.save(run,receipt)
-        for name in sorted(changed,key=lambda n:(n=='index.html',n)):
+        # Restore the previous consumers before removing files the new runtime depends on.
+        for name in sorted(changed, key=lambda n: (
+                0 if catalog and n in PUBLISHER_RUNTIME_BASELINE else 2 if n == 'index.html' else 1, n)):
             if name in baseline['public']:
                 approved_htaccess(files['public/.htaccess'], baseline=True)
                 path=real(self.doc/name)
@@ -642,6 +709,7 @@ class Manager:
             if name not in baseline['directories']:
                 folder=real(self.doc/name);folder.rmdir();sync_dir(folder.parent)
         ensure(self.snapshot(baseline['runtime_identity'])==baseline, 'Rollback verification failed: STOP')
+        self.assert_publisher_runtime_state(catalog)
         receipt['phase']='rolled_back';self.save(run,receipt)
         previous=receipt.get('previous_current')
         if previous and not (self.run(previous['release_id'])/'pruned.json').exists():atomic(self.root/'current.json',canonical(previous))
@@ -652,8 +720,9 @@ class Manager:
         self.check_plan(plan,'apply',go)
         manifest,files=verify_package(raw,plan['package_sha256'])
         ensure(manifest['commit']==plan['commit'] and len(raw)==plan['package_bytes'], 'Package changed')
-        with self.lock():
-            fresh=self.plan(plan['release_id'],manifest,sha(raw),len(raw))
+        catalog = plan.get('publisher_runtime_migration')
+        with self.lock(publisher_runtime=catalog is not None):
+            fresh=self.plan(plan['release_id'],manifest,sha(raw),len(raw),publisher_runtime=catalog is not None)
             fresh_plan = fresh['plan']
             new_fields = {'http_verification', 'quota_evidence_sha256'}
             if not new_fields.intersection(plan):
@@ -669,14 +738,18 @@ class Manager:
             self.save(run,r)
             r['backup_sha256']=self.backup(run,plan,manifest);r['phase']='backed_up';self.save(run,r)
             ensure(self.snapshot(manifest['runtime_identity'])==plan['snapshot'],'Production drift before publication')
+            self.assert_publisher_runtime_state(catalog)
             r['phase']='publishing';self.save(run,r)
             try:
                 catalog_route = (plan.get('apache_policy_migration') or {}).get('scope') == 'PRICE-SYNC-002'
                 def publication_order(change):
                     name = change['path']
                     if name == '.htaccess':
-                        return 3 if catalog_route else 0, name
-                    return (2 if name == 'index.html' else 1), name
+                        return 4 if catalog_route else 0, name
+                    # The saved SmartCaptcha vault makes the PHP dependencies reachable even before activation.
+                    if catalog and name in PUBLISHER_RUNTIME_BASELINE:
+                        return 2, name
+                    return (3 if name == 'index.html' else 1), name
                 for change in sorted(plan['changes'], key=publication_order):
                     path=real(self.doc/change['path'])
                     ensure((meta(path) if path.exists() else None)==plan['snapshot']['public'].get(change['path']), 'Scoped target drift during publication')
@@ -684,11 +757,12 @@ class Manager:
                 after=self.snapshot(manifest['runtime_identity']);self.protect_unchanged(plan['snapshot'],after)
                 wanted={n:manifest['files']['public/'+n] for n in manifest['public_allowlist']}
                 ensure({n:v['sha256'] for n,v in after['public'].items() if n!='.envrc'}==wanted,'Publication byte verification failed')
+                self.assert_publisher_runtime_state(catalog)
                 r['after']=after;r['phase']='awaiting_http_verify';self.save(run,r)
                 atomic(self.root/'current.json',canonical(dict(release_id=run.name,package_sha256=sha(raw))))
             except Exception:
                 r['phase']='needs_rollback';self.save(run,r)
-                try:self.restore(run,r)
+                try:self.restore(run,r,catalog)
                 except Exception:
                     r['phase']='recovery_required';self.save(run,r)
                 raise RuntimeError('Publication failed; inspect status/receipt before any further action')
@@ -731,6 +805,9 @@ class Manager:
         if policy in (APPROVED_HTACCESS_SHA256, CATALOG_HTACCESS_SHA256):
             ensure(matrix.get('status') == 'PASS' and matrix.get('cases') == HTTP_MATRIX_CASES[profile],
                    'Incomplete HTTP route coverage')
+        if 'publisher_runtime_migration' in plan:
+            ensure(re.fullmatch('[a-f0-9]{64}', evidence.get('catalog_snapshot') or ''),
+                   'Live catalog HTTP evidence required for publisher runtime migration')
         names = http_files(manifest, plan, profile)
         ensure(evidence.get('status') == 'PASS' and evidence.get('package_sha256') == plan['package_sha256']
                and evidence.get('plan_sha256') == plan['sha256'] and evidence.get('snapshot_sha256') == digest(receipt['after'])
@@ -761,18 +838,28 @@ class Manager:
         base=json.loads(regular(run/'plan.json'))
         ensure(not self.active_catalog() or base['snapshot']['public']['.htaccess']['sha256'] == CATALOG_HTACCESS_SHA256,
                'Active catalog requires catalog-compatible rollback; stop the catalog separately before legacy recovery')
-        self.guard_catalog_target({n:v['sha256'] for n,v in base['snapshot']['public'].items()},
-                                  self.snapshot(base['snapshot']['runtime_identity'])['public'])
+        snapshot = self.snapshot(base['snapshot']['runtime_identity'])
+        target = {n:v['sha256'] for n,v in base['snapshot']['public'].items()}
+        publisher_runtime = 'publisher_runtime_migration' in base
+        self.guard_catalog_target(target, snapshot['public'], publisher_runtime=publisher_runtime)
         plan=dict(schema='dom-plan/v1',action='rollback',domain=DOMAIN,release_id=release_id,package_sha256=r['package_sha256'],
-                  receipt_sha256=digest(r),snapshot=self.snapshot(base['snapshot']['runtime_identity']),policy_sha256=digest(self.policy))
+                  receipt_sha256=digest(r),snapshot=snapshot,policy_sha256=digest(self.policy))
+        if publisher_runtime:
+            self.verify_record(run)
+            ensure(base['commit'] == PUBLISHER_RUNTIME_COMMIT and r['package_sha256'] == PUBLISHER_RUNTIME_PACKAGE
+                   and all(target.get(n) == old for n, old in PUBLISHER_RUNTIME_BASELINE.items()),
+                   'Publisher runtime rollback requires the exact reviewed migration')
+            # Plan against the live publisher state, which may have advanced since the release.
+            plan['publisher_runtime_migration'] = self.publisher_runtime_state()
         plan['sha256']=digest(plan)
         return dict(plan=plan,go=self.go(plan))
 
     def rollback(self, plan, go):
         self.check_plan(plan,'rollback',go)
-        with self.lock():
+        catalog = plan.get('publisher_runtime_migration')
+        with self.lock(publisher_runtime=catalog is not None):
             ensure(self.rollback_plan(plan['release_id'])['plan']==plan, 'Rollback plan drift')
-            run=self.run(plan['release_id']);return self.restore(run,self.receipt(run))
+            run=self.run(plan['release_id']);return self.restore(run,self.receipt(run),catalog)
 
     def status(self, release_id):
         run=self.run(release_id);r=self.receipt(run)
@@ -920,8 +1007,10 @@ class Manager:
 
 def dispatch(request):
     manager=Manager(policy=request['policy']);op=request['operation'];p=request.get('plan')
-    if op=='preflight':return manager.preflight(request['manifest'],request['package_bytes'])
-    if op=='plan':return manager.plan(request['release_id'],request['manifest'],request['package_sha256'],request['package_bytes'])
+    if op=='preflight':return manager.preflight(request['manifest'],request['package_bytes'],
+        publisher_runtime=request.get('publisher_runtime',False),package_sha=request.get('package_sha256'))
+    if op=='plan':return manager.plan(request['release_id'],request['manifest'],request['package_sha256'],request['package_bytes'],
+        publisher_runtime=request.get('publisher_runtime',False))
     if op=='status':return manager.status(request['release_id'])
     if op=='apply':return manager.apply(base64.b64decode(request['payload']),p,request['go'])
     if op=='http-state':return manager.http_state(p,request['go'])

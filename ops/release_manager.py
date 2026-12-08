@@ -82,12 +82,13 @@ def remote(operation, policy, **kwargs):
     return response
 
 
-def verify_catalog_page(body, headers, template_sha):
+def verify_catalog_page(body, headers, template_sha, *, require_live=False):
     ensure(headers.get('X-Dom-Catalog-Template') == template_sha and 'no-store' in headers.get('Cache-Control', ''),
            'Catalog route does not match the verified release template or cache policy')
     version = headers.get('X-Dom-Catalog-Snapshot', '')
     status = headers.get('X-Dom-Catalog-Status', '')
     if version == 'bundled':
+        ensure(not require_live, 'Publisher catalog unexpectedly fell back to the bundled snapshot')
         ensure(sha(body) == template_sha and status == 'confirmed', 'Bundled catalog differs from package')
         return
     ensure(re.fullmatch('[a-f0-9]{64}', version) and status in ('confirmed', 'unconfirmed'),
@@ -107,6 +108,7 @@ def verify_catalog_page(body, headers, template_sha):
     actual = {offer['@id'].rsplit('-', 1)[-1]: offer['price'] for offer in offers}
     ensure(len(actual) == len(offers) and actual == expected and (status != 'unconfirmed' or not actual),
            'Catalog availability or prices differ between HTML and SEO')
+    return version
 
 
 def verification_profile(plan, manifest):
@@ -142,7 +144,7 @@ class HTTPVerificationError(RuntimeError):
         super().__init__('HTTP verification STOP: ' + json.dumps(report, sort_keys=True))
 
 
-def http_verify(manifest, package_sha, *, plan=None, state=None, client=None):
+def http_verify(manifest, package_sha, *, plan=None, state=None, client=None, require_live=False):
     plan, state = plan or {}, state or {}
     preflight = package_sha == 'baseline'
     profile, reason = ('preflight', 'current_site') if preflight else verification_profile(plan, manifest)
@@ -154,17 +156,22 @@ def http_verify(manifest, package_sha, *, plan=None, state=None, client=None):
     redirects = None
     matrix_cases = 0
     policy = manifest['files'].get('public/.htaccess')
+    require_live = require_live or 'publisher_runtime_migration' in plan
+    catalog_snapshot = None
     approved_policy = policy in (APPROVED_HTACCESS_SHA256, CATALOG_HTACCESS_SHA256)
     baseline = plan['http_verification']['baseline'] if profile == 'compact' else None
 
     def report():
-        return dict(profile=profile, profile_reason=reason, baseline=baseline, package_sha256=package_sha,
+        result = dict(profile=profile, profile_reason=reason, baseline=baseline, package_sha256=package_sha,
                     plan_sha256=plan.get('sha256'), snapshot_sha256=state.get('snapshot_sha256'),
                     verified_files=len(verified), freshly_verified_files=len(fresh), resumed_files=len(resumed),
                     files_covered_by_baseline=len(http_files(manifest, plan, 'full')) - len(expected_files),
                     verified_route_cases=matrix_cases, redirect_matrix=redirects,
                     duration_seconds=round(time.monotonic() - client.started, 3), no_post=True,
                     release_phase=state.get('phase'), **client.statistics)
+        if require_live:
+            result['catalog_snapshot'] = catalog_snapshot
+        return result
 
     def record_case():
         nonlocal matrix_cases
@@ -194,7 +201,7 @@ def http_verify(manifest, package_sha, *, plan=None, state=None, client=None):
                 _, headers, body = get('/' + ('' if name == 'index.html' else quote(name)), body_limit=-1)
                 target_sha = manifest['files']['public/' + name]
                 if name == 'index.html' and policy == CATALOG_HTACCESS_SHA256:
-                    verify_catalog_page(body, headers, target_sha)
+                    catalog_snapshot = verify_catalog_page(body, headers, target_sha, require_live=require_live)
                 else:
                     ensure(sha(body) == target_sha, 'HTTP public SHA mismatch: ' + name)
                 fresh.add(name)
@@ -210,11 +217,11 @@ def http_verify(manifest, package_sha, *, plan=None, state=None, client=None):
                 **report())
 
 
-def http_preflight(snapshot):
+def http_preflight(snapshot, *, require_live=False):
     manifest = {'public_allowlist': ['index.html', 'script.js'],
                 'files': {'public/' + n: snapshot['public'][n]['sha256'] for n in ['index.html', 'script.js', '.htaccess']
                           if n in snapshot['public']}}
-    return http_verify(manifest, 'baseline')
+    return http_verify(manifest, 'baseline', require_live=require_live)
 
 
 def finish_release_http(policy, manifest, plan, go, output=None):
@@ -272,7 +279,12 @@ def main():
     p.add_argument('--release-id');p.add_argument('--plan');p.add_argument('--output');p.add_argument('--go')
     p.add_argument('--policy',default=str(ROOT/'ops/release-policy.json'));p.add_argument('--quota-evidence')
     p.add_argument('--dry-run',action='store_true');p.add_argument('--certificate');p.add_argument('--destination')
+    p.add_argument('--publisher-runtime-migration', action='store_true',
+                   help='review the one pinned lead-protection archive on the live publisher baseline')
     a=p.parse_args();policy=load(a.policy)
+    ensure(not a.publisher_runtime_migration or (a.group == 'release' and a.command in ('preflight','plan')),
+           '--publisher-runtime-migration is only for preflight and plan; apply uses the approved plan')
+    scope = {'publisher_runtime': True} if a.publisher_runtime_migration else {}
     ensure(policy['keep_verified']>=2 and policy['protect_days']>=0 and policy['reserve_bytes']>=0
            and policy.get('quota_mode','required') in ('required','operator_managed'),'Unsafe retention policy')
     if a.quota_evidence:policy['quota_evidence']=load(a.quota_evidence)
@@ -287,18 +299,25 @@ def main():
                 rebuilt=build(manifest['commit'],Path(tmp));ensure(rebuilt['sha256']==a.sha,'Archive does not match reproducible commit build')
             result=dict(status='PASS',sha256=a.sha,commit=manifest['commit'])
         elif a.command=='preflight':
-            result=remote('preflight',policy,manifest=manifest,package_bytes=len(raw));result['http']=http_preflight(result['snapshot'])
+            result = remote('preflight', policy, manifest=manifest, package_bytes=len(raw), package_sha256=a.sha, **scope)
+            result['http'] = http_preflight(result['snapshot'], require_live=True) if scope else http_preflight(result['snapshot'])
         elif a.command=='plan':
             ensure(a.release_id, '--release-id required')
-            result = remote('plan', policy, release_id=a.release_id, manifest=manifest, package_sha256=a.sha, package_bytes=len(raw))
-            profile, reason = verification_profile(result['plan'], manifest)
-            result.update(http_profile=profile, http_profile_reason=reason, http=http_preflight(result['plan']['snapshot']))
+            result = remote('plan', policy, release_id=a.release_id, manifest=manifest, package_sha256=a.sha,
+                            package_bytes=len(raw), **scope)
+            plan = result['plan']
+            profile, reason = verification_profile(plan, manifest)
+            http = http_preflight(plan['snapshot'], require_live=True) if scope else http_preflight(plan['snapshot'])
+            result.update(http_profile=profile, http_profile_reason=reason, http=http)
         else:
             ensure(a.plan and a.go, 'Review plan and obtain exact owner GO first')
             plan = load(a.plan)['plan']
             check_plan(plan, 'apply', a.go, policy)
             ensure(plan['package_sha256'] == a.sha, 'Wrong package for approved plan')
-            http_preflight(plan['snapshot'])
+            if 'publisher_runtime_migration' in plan:
+                http_preflight(plan['snapshot'], require_live=True)
+            else:
+                http_preflight(plan['snapshot'])
             remote('apply', policy, payload=base64.b64encode(raw).decode(), plan=plan, go=a.go)
             result = finish_release_http(policy, manifest, plan, a.go, a.output)
     elif a.group=='release' and a.command=='finalize':
@@ -316,8 +335,12 @@ def main():
     elif a.group=='release' and a.command=='rollback':
         if a.dry_run or not a.go:result=remote('rollback-plan',policy,release_id=a.release_id)
         else:
-            ensure(a.plan,'--plan required');result=remote('rollback',policy,plan=load(a.plan)['plan'],go=a.go)
-            http_verify({'public_allowlist':sorted(result['restored_public']),'files':{'public/'+n:h for n,h in result['restored_public'].items()}},load(a.plan)['plan']['package_sha256'])
+            ensure(a.plan,'--plan required')
+            plan = load(a.plan)['plan']
+            result = remote('rollback',policy,plan=plan,go=a.go)
+            http_verify({'public_allowlist':sorted(result['restored_public']),
+                         'files':{'public/'+n:h for n,h in result['restored_public'].items()}}, plan['package_sha256'],
+                        **({'require_live': True} if 'publisher_runtime_migration' in plan else {}))
     elif a.group=='backup' and a.command=='list':result=remote('list',policy)
     elif a.group=='backup' and a.command=='verify':result=remote('verify-backup',policy,release_id=a.release_id)
     elif a.group=='backup' and a.command=='prune':

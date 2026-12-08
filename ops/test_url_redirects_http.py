@@ -279,6 +279,11 @@ def run():
             # reaches PHP directly, rather than being redirected or changed to GET.
             code, headers, body = get(core.ORIGIN + '/api/lead.php', 'POST')
             assert code == 415 and json.loads(body)['error'] == 'json_required' and not headers.get('Location'), code
+            for endpoint in ('lead-relay-rpc.php', 'lead-relay.php', 'lead-worker.php'):
+                for method in ('GET', 'POST'):
+                    code, headers, body = get(core.ORIGIN + '/api/' + endpoint, method)
+                    assert code in (403, 404) and not headers.get('Location'), (endpoint, method, code)
+
             result.update(static_files=len(static), acme_http_https=True, local_post_status=code,
                           old_mod_dir_downgrade_reproduced=True, php=php_version.splitlines()[0],
                           production_accessed=False, provider_exception_cases=44,

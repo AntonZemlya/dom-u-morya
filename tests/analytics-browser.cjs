@@ -85,7 +85,11 @@ async function freePort(){return new Promise(r=>{const s=net.createServer();s.li
    for(const goal of ['phone_click','email_click'])assert.equal(await p.evaluate(goal=>window.__calls.filter(a=>a[1]==='reachGoal'&&a[2]===goal).length,goal),1);
    // Actual lead success predicate, without an SMTP connection.
    await p.locator('#name-input').fill('PRIVATE_NAME_SENTINEL');await p.locator('#phone-input').fill('70000000000');await p.locator('#consent-input').check();
-   f.controls.leadStatus=503;await p.locator('#submit-btn').click();await p.waitForFunction(()=>!document.querySelector('#submit-btn').classList.contains('busy'));
+   f.controls.leadStatus=503;
+   const rejectedLead=p.waitForResponse(response=>new URL(response.url()).pathname==='/api/lead.php'&&response.status()===503);
+   await p.locator('#submit-btn').click();
+   await rejectedLead;
+   await p.locator('#request-form[aria-busy="false"]').waitFor();
    assert.ok(!(await p.evaluate(()=>window.__calls.some(a=>a[2]==='lead_accepted'))));
    f.controls.leadStatus=202;await p.locator('#submit-btn').click();await p.waitForFunction(()=>window.__calls.some(a=>a[2]==='lead_accepted'));
    const original=await p.evaluate(()=>JSON.parse(localStorage.getItem('domUMorya_analyticsConsent_v1')));

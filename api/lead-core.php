@@ -5,6 +5,14 @@ namespace DomLead;
 
 require_once __DIR__.'/catalog-view.php';
 
+function protection(): array {
+    $path = localTest() && getenv('LEAD_CONFIG') ? dirname(getenv('LEAD_CONFIG')) : dirname(__DIR__, 3).'/.dom-u-morya';
+    if (!file_exists($path.'/lead-controls.json') && !is_link($path.'/lead-controls.json')
+        && !file_exists($path.'/lead-protection.json') && !is_link($path.'/lead-protection.json')) return [];
+    require_once __DIR__.'/lead-delivery.php';
+    return \SiteLeads\settings($path);
+}
+
 const CONSENT_VERSION = '2026-10-31';
 const MAIL_FROM = 'sales@zhk-dom-umorya.ru';
 const MAIL_TO = 'info@anyara.ru';
@@ -80,7 +88,7 @@ function validate(string $raw): array {
     catch (\JsonException) { reject(400, 'invalid_json'); }
     if (!$data instanceof \stdClass) reject(400, 'invalid_json');
     $d = (array)$data;
-    $allowed = ['name','phone','consent','consentVersion','lotId','lotPrice','catalogVersion','category','planView','requestKind','email','channel','callTime','calculation','website'];
+    $allowed = ['name','phone','consent','consentVersion','lotId','lotPrice','catalogVersion','category','planView','requestKind','email','channel','callTime','calculation','website','captchaToken','captchaFallback'];
     if (array_diff(array_keys($d), $allowed)) reject(422, 'unknown_fields');
     if (($d['consent'] ?? false) !== true || ($d['consentVersion'] ?? '') !== CONSENT_VERSION) reject(422, 'consent_required');
     $v = ['name'=>text($d['name'] ?? null, 80, true), 'phone'=>text($d['phone'] ?? null, 12, true)];
@@ -227,12 +235,12 @@ function accept(array $v, string $key, string $ip, array $cfg, callable $mailer,
             $item = $s['items'][$k];
             if (!hash_equals($item['fingerprint'], $fingerprint)) reject(409, 'idempotency_conflict');
             if ($item['status'] !== 'accepted') reject(409, 'delivery_uncertain');
-            return ['id'=>$item['id']];
+            return ['id'=>$item['id'], 'duplicate'=>true];
         }
         // Also prevent an accidental second send with a new key in another tab (10 minutes).
         foreach ($s['items'] as $item) if ($item['fingerprint'] === $fingerprint && $item['created'] + 600 > $now) {
             if ($item['status'] !== 'accepted') reject(409, 'delivery_uncertain');
-            return ['id'=>$item['id']];
+            return ['id'=>$item['id'], 'duplicate'=>true];
         }
         if (count($s['items']) >= 2000 || count($s['rates']) >= 2000) reject(503, 'busy');
         foreach ([$hash('ip:'.$ip)=>3, 'global'=>100] as $r=>$limit) {
@@ -262,6 +270,9 @@ function handle(array $server, string $raw, array $cfg, callable $mailer, ?int $
     if (!enabled($cfg)) reject(503, 'form_disabled');
     $key = $server['HTTP_IDEMPOTENCY_KEY'] ?? '';
     if (!preg_match('/^[a-f0-9-]{32,64}$/D', $key)) reject(400, 'idempotency_required');
+    if (($cfg['protection']['active'] ?? false) === true) {
+        return protectedAccept($server, $raw, $key, $cfg, $now ?? time());
+    }
     return accept(validate($raw), $key, $server['REMOTE_ADDR'] ?? '', $cfg, $mailer, $now ?? time());
 }
 
@@ -284,17 +295,124 @@ function serve(bool $statusOnly = false): never {
     try {
         require_once __DIR__.'/lead-smtp.php';
         $cfg = config();
+        $cfg['protection'] = protection();
         if ($statusOnly) {
             if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'GET') reject(405, 'method_not_allowed');
-            $ready = stateReady($cfg) && smtpReady($cfg);
-            response(200, ['enabled'=>enabled($cfg) && $ready, 'ready'=>$ready, 'consentVersion'=>CONSENT_VERSION]);
+            $ready = stateReady($cfg) && (($cfg['protection']['active'] ?? false) === true || smtpReady($cfg));
+            response(200, ['enabled'=>enabled($cfg) && $ready, 'ready'=>$ready, 'consentVersion'=>CONSENT_VERSION] + (($cfg['protection']['active'] ?? false) ? \SiteLeads\publicSettings($cfg['protection']) : []));
         }
-        if (enabled($cfg) && !smtpReady($cfg)) reject(503, 'unavailable');
+        if (enabled($cfg) && ($cfg['protection']['active'] ?? false) !== true && !smtpReady($cfg)) reject(503, 'unavailable');
         $raw = file_get_contents('php://input', false, null, 0, MAX_BODY + 1);
         $result = handle($_SERVER, $raw === false ? '' : $raw, $cfg, static fn(array $m): bool => smtpTransport($m, $cfg));
         response(202, ['ok'=>true] + $result);
     } catch (Rejection $e) { response($e->status, ['ok'=>false,'error'=>$e->reason]); }
     catch (\Throwable) { response(503, ['ok'=>false,'error'=>'unavailable']); }
+}
+
+function outboxDatabase(array $cfg): \PDO {
+    require_once __DIR__.'/lead-delivery.php';
+    require_once __DIR__.'/lead-operations.php';
+    if (!stateReady($cfg)) reject(503, 'unavailable');
+    $db = \SiteLeads\privateDatabase(realpath($cfg['STATE_DIR']).'/lead-outbox.sqlite3');
+    \SiteLeads\schema($db);
+    $db->exec("CREATE TABLE IF NOT EXISTS dom_attempts (
+        request_key TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, id TEXT NOT NULL,
+        created INTEGER NOT NULL, expires INTEGER NOT NULL, status TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS dom_attempt_fingerprint ON dom_attempts(fingerprint,created);
+    CREATE TABLE IF NOT EXISTS dom_rates (bucket TEXT PRIMARY KEY, hits INTEGER NOT NULL, expires INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS dom_migration (done INTEGER PRIMARY KEY);");
+    return $db;
+}
+
+/** Import the unexpired legacy HMACs and rate buckets once, during durable acceptance. */
+function importLegacy(\PDO $db, string $dir, int $now): void {
+    if (\SiteLeads\sql($db, 'SELECT 1 FROM dom_migration')->fetchColumn()) return;
+    $path = $dir.'/state.json';
+    if (is_file($path)) {
+        $file = fopen($path, 'r');
+        if (!$file) reject(503, 'unavailable');
+        try {
+            if (!flock($file, LOCK_SH | LOCK_NB)) reject(503, 'busy');
+            $old = json_decode(stream_get_contents($file, 2097153), true, 12, JSON_THROW_ON_ERROR);
+            foreach ($old['items'] as $key => $record) {
+                if ($record['expires'] > $now) {
+                    \SiteLeads\sql($db, 'INSERT INTO dom_attempts VALUES (?,?,?,?,?,?)',
+                        [$key,$record['fingerprint'],$record['id'],$record['created'],$record['expires'],$record['status']]);
+                }
+            }
+            foreach ($old['rates'] as $key => $rate) {
+                if ($rate['until'] > $now) {
+                    \SiteLeads\sql($db, 'INSERT INTO dom_rates VALUES (?,?,?)', [$key,$rate['count'],$rate['until']]);
+                }
+            }
+        } finally {
+            fclose($file);
+        }
+    }
+    \SiteLeads\sql($db, 'INSERT INTO dom_migration VALUES (1)');
+}
+
+function protectedAccept(array $server, string $raw, string $key, array $cfg, int $now): array {
+    try { $object = json_decode($raw, false, 12, JSON_THROW_ON_ERROR); }
+    catch (\JsonException) { reject(400, 'invalid_json'); }
+    if (!$object instanceof \stdClass) reject(400, 'invalid_json');
+    $body = (array)$object;
+    $dir = $cfg['STATE_DIR'] ?? '';
+    $db = outboxDatabase($cfg);
+    $attempt = \SiteLeads\attemptId($key);
+    if (($body['website'] ?? null) !== '') {
+        \SiteLeads\logEvent($dir, 'dom-u-morya', $attempt, 'form', 'honeypot');
+        reject(422, 'invalid_fields');
+    }
+    $hash = fn(string $value): string => hash_hmac('sha256', $value, $cfg['HMAC_SECRET']);
+    $keyHash = $hash('key:'.$key);
+    $proof = \SiteLeads\fingerprint($body, $cfg['HMAC_SECRET']);
+    $result = \SiteLeads\transaction($db, static function () use ($db, $dir, $now, $raw, $body, $keyHash, $proof, $hash, $server, $cfg, $attempt) {
+        if ($replay = \SiteLeads\replay($db, $keyHash, $proof, $now)) {
+            if (isset($replay['conflict'])) reject(409, 'idempotency_conflict');
+            return $replay;
+        }
+        try {
+            $lead = validate($raw);
+        } catch (Rejection $error) {
+            \SiteLeads\logEvent($dir, 'dom-u-morya', $attempt, 'form', 'other_attempts');
+            throw $error;
+        }
+        importLegacy($db, $dir, $now);
+        \SiteLeads\sql($db, 'DELETE FROM dom_attempts WHERE expires<=?', [$now]);
+        \SiteLeads\sql($db, 'DELETE FROM dom_rates WHERE expires<=?', [$now]);
+        $fingerprint = $hash('body:'.$cfg['MAIL_TO'].':'.$cfg['MAIL_BCC'].':'.json_encode($lead, JSON_THROW_ON_ERROR));
+        $existing = \SiteLeads\sql($db, 'SELECT * FROM dom_attempts WHERE request_key=?', [$keyHash])->fetch(\PDO::FETCH_ASSOC);
+        if ($existing && !hash_equals($existing['fingerprint'], $fingerprint)) reject(409, 'idempotency_conflict');
+        $existing = $existing ?: \SiteLeads\sql($db, 'SELECT * FROM dom_attempts WHERE fingerprint=? AND created>?
+            ORDER BY created DESC LIMIT 1', [$fingerprint, $now - 600])->fetch(\PDO::FETCH_ASSOC);
+        if ($existing) {
+            if ($existing['status'] !== 'accepted') reject(409, 'delivery_uncertain');
+            \SiteLeads\remember($db, $keyHash, $proof, $existing['id'], $existing['expires']);
+            return \SiteLeads\receipt($db, $existing['id'], true);
+        }
+        if ((int)\SiteLeads\sql($db, 'SELECT COUNT(*) FROM dom_attempts')->fetchColumn() >= 2000
+            || (int)\SiteLeads\sql($db, 'SELECT COUNT(*) FROM dom_rates')->fetchColumn() >= 2000) reject(503, 'busy');
+        foreach ([$hash('ip:'.($server['REMOTE_ADDR'] ?? ''))=>3, 'global'=>100] as $bucket => $limit) {
+            $hits = (int)\SiteLeads\sql($db, 'SELECT hits FROM dom_rates WHERE bucket=?', [$bucket])->fetchColumn();
+            if ($hits >= $limit) reject(429, 'rate_limited');
+            \SiteLeads\sql($db, 'INSERT INTO dom_rates VALUES (?,1,?) ON CONFLICT(bucket) DO UPDATE SET hits=hits+1',
+                [$bucket, $now + 600]);
+        }
+        $code = \SiteLeads\verify($cfg['protection'], $body, parse_url(ORIGIN, PHP_URL_HOST),
+            $dir, 'dom-u-morya', $attempt);
+        if (in_array($code, ['captcha_required', 'captcha_rejected'], true)) reject(422, $code);
+        $id = gmdate('Ymd', $now).'-'.bin2hex(random_bytes(8));
+        \SiteLeads\sql($db, "INSERT INTO dom_attempts VALUES (?,?,?,?,?,'accepted')",
+            [$keyHash,$fingerprint,$id,$now,$now+86400]);
+        \SiteLeads\enqueue($db, message($lead, $id, $now), 'ЖК «Дом у моря»', $now);
+        \SiteLeads\remember($db, $keyHash, $proof, $id, $now+86400);
+        return \SiteLeads\receipt($db, $id);
+    });
+    \SiteLeads\logEvent($dir, 'dom-u-morya', $result['id'], 'accept', $result['duplicate'] ? 'replay' : 'queued',
+        \SiteLeads\states($db, $result['id']));
+    return $result;
 }
 
 if (realpath($_SERVER['SCRIPT_FILENAME'] ?? '') === __FILE__) response(404, ['ok'=>false,'error'=>'not_found']);

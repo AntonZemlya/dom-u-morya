@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import shutil
 import socket
 import sqlite3
 import subprocess
@@ -23,6 +24,8 @@ SITES = {
     'garden': 'zhk-sadovye-kvartaly.ru',
     'yu': 'zhk-u.ru',
 }
+RELAY_SITES = {'house': 'dom-u-morya', 'garden': 'sadovye-kvartaly', 'yu': 'zhk-u'}
+RELAY_TARGET = hashlib.sha256(b'lead-telegram-target-v1\nfixturebot\n-123456').hexdigest()
 
 
 def private_file(path, content):
@@ -64,6 +67,7 @@ return $c+['MAIL_FROM'=>DomLead\\MAIL_FROM,'MAIL_TO'=>DomLead\\MAIL_TO,'MAIL_BCC
 'CONTROL_MAILBOX_VERIFIED'=>DomLead\\MAIL_BCC,'OWNER_CONFIRMED_TO'=>DomLead\\MAIL_TO];"""
         private_file(private/'config.php', cfg_code)
         env.update(LEAD_CONFIG=str(private/'config.php'), QA_REPO=str(repo))
+        relay = repo/'api/lead-relay-rpc.php'
         db_file = state/'lead-outbox.sqlite3'
         sample = common | dict(consentVersion='2026-10-31', website='', lotId='22825', lotPrice=7117760,
                                planView='furnished', requestKind='calc', email='synthetic@example.invalid',
@@ -75,6 +79,9 @@ return $c+['MAIL_FROM'=>DomLead\\MAIL_FROM,'MAIL_TO'=>DomLead\\MAIL_TO,'MAIL_BCC
         env['SK_PREVIEW_PUBLIC'] = str(public)
         route = [str(repo/'server/local-router.php')]
         private_file(private/'config.php', "<?php return ['secret'=>str_repeat('a',64),'lead_enabled'=>true];")
+        runtime = root/'releases'/'fixture'/'server'
+        shutil.copytree(repo/'server', runtime)
+        relay = runtime/'lead-relay-rpc.php'
         db_file = private/'leads.sqlite3'
         raw = (public/'assets/lots/lots.json').read_bytes()
         lots = [dict(id=row['id'], price=row['price']) for row in json.loads(raw)[:2]]
@@ -93,7 +100,9 @@ return $c+['MAIL_FROM'=>DomLead\\MAIL_FROM,'MAIL_TO'=>DomLead\\MAIL_TO,'MAIL_BCC
         seed = private/'catalog/inventory.json'
         (private/'catalog-seed.json').rename(seed)
         seed.chmod(0o600)
-        contract = json.loads(next((private/'runtime').glob('*/contract.json')).read_text())
+        contract_path = next((private/'runtime').glob('*/contract.json'))
+        contract = json.loads(contract_path.read_text())
+        relay = contract_path.with_name('lead-relay-rpc.php')
         private_file(private/'config.php', "<?php return ['key'=>str_repeat('a',64),'receipt_days'=>1];")
         db_file = state/'leads.sqlite3'
         lots = [{k: row[k] for k in ('id', 'price')} for row in json.loads(seed.read_bytes())['units'][:2]]
@@ -101,8 +110,15 @@ return $c+['MAIL_FROM'=>DomLead\\MAIL_FROM,'MAIL_TO'=>DomLead\\MAIL_TO,'MAIL_BCC
                                catalog=hashlib.sha256(seed.read_bytes()).hexdigest(),
                                consentSha=contract['lead_consent']['sha256'])
         settings_url = endpoint+'?captcha=1'
-    private_file(private/'lead-controls.json', json.dumps({'active': True}))
-    private_file(private/'lead-protection.json', json.dumps({'site_key': 'ysc1_fixture_public', 'server_key':'ysc2_fixture_private'}))
+    private_file(private/'lead-controls.json', json.dumps({
+        'active': True, 'delivery_enabled': True, 'access_approved': True,
+        'telegram_transport': 'vps', 'telegram_target': RELAY_TARGET,
+    }))
+    vault = subprocess.check_output(['php', '-r',
+        r'require $argv[1]; echo \SiteLeads\encryptSecrets($argv[2], '
+        '["site_key"=>"ysc1_fixture_public","server_key"=>"ysc2_fixture_private"]);',
+        str(ROOT/'api/lead-delivery.php'), str(private)], text=True, env=env)
+    private_file(private/'lead-protection.json', vault)
     if site == 'garden':
         router = root/'router.php'
         fixture = str(ROOT/'tests/lead-captcha-fixture.php')
@@ -136,7 +152,7 @@ return $c+['MAIL_FROM'=>DomLead\\MAIL_FROM,'MAIL_TO'=>DomLead\\MAIL_TO,'MAIL_BCC
                     time.sleep(.05)
             else:
                 raise RuntimeError('Preview did not start')
-            yield request, endpoint, sample, db_file, origin
+            yield request, endpoint, sample, db_file, origin, relay, env
         except BaseException:
             log.seek(0)
             print(log.read(), file=sys.stderr)
@@ -147,8 +163,53 @@ return $c+['MAIL_FROM'=>DomLead\\MAIL_FROM,'MAIL_TO'=>DomLead\\MAIL_TO,'MAIL_BCC
             proc.wait(timeout=10)
 
 
+def check_relay(site, path, env, db_file, lead_id, outbound):
+    def rpc(op, **fields):
+        command = ['php', path]
+        wire = dict(v=1, site=RELAY_SITES[site], owner='a'*32, target=RELAY_TARGET, op=op, **fields)
+        result = subprocess.run(command, input=json.dumps(wire), text=True, capture_output=True,
+                                env=env | {'SSH_ORIGINAL_COMMAND': 'lead-telegram-v1'}, timeout=6)
+        assert result.returncode == 0 and not result.stderr, (site, op, result.returncode)
+        response = json.loads(result.stdout)
+        assert response.get('ok') is True, (site, op, response.get('error'))
+        return response['result']
+
+    denied = subprocess.run(['php', path], text=True, capture_output=True,
+                            env=env | {'SSH_ORIGINAL_COMMAND': 'unapproved'}, timeout=6)
+    assert denied.returncode != 0 and not denied.stdout
+    def worker(action):
+        return subprocess.run(['php', '-d', 'disable_functions=curl_init,mail', path.with_name('lead-worker.php'), action],
+                              env=env, text=True, capture_output=True, timeout=6).returncode
+
+    controls = Path(env['LEAD_FIXTURE_DIR'])/'lead-controls.json'
+    flags = json.loads(controls.read_text())
+    assert rpc('status') == {'enabled': True, 'mode': 'vps'}
+    assert worker('telegram') == 0
+    for part, text in enumerate(outbound['telegram']):
+        job = rpc('claim')['job']
+        assert job['text'] == text and job['id'] == lead_id and job['part'] == part
+        assert job['digest'] == hashlib.sha256(text.encode()).hexdigest()
+        key = {field: job[field] for field in ('fence', 'operation', 'digest')}
+        assert rpc('start', **key) == {'started': True}
+        if part == 0:
+            private_file(controls, json.dumps(flags | {'telegram_transport': 'direct'}))
+            assert worker('telegram') == 0  # The durable VPS binding still excludes direct delivery.
+            private_file(controls, json.dumps(flags | {'delivery_enabled': False}))
+            assert worker('relay-disarm') == 1
+            private_file(controls, json.dumps(flags))
+        receipt = key | dict(outcome='SENT', code='confirmed', message_id=str(part+10), retry=0)
+        assert rpc('receipt', **receipt) == rpc('receipt', **receipt) == {'received': True}
+    assert rpc('claim') == {'job': None}
+    private_file(controls, json.dumps(flags | {'delivery_enabled': False}))
+    assert worker('relay-disarm') == 0
+    private_file(controls, json.dumps(flags))
+    with sqlite3.connect(db_file) as state:
+        rows = state.execute("SELECT channel,state,attempts FROM lead_deliveries ORDER BY channel,part").fetchall()
+        assert rows == [('mail','PENDING',0)] + [('telegram','SENT',1)]*len(outbound['telegram']), rows
+
+
 def run(site, repo, root, samples, browser):
-    with receiver(site, repo, root) as (request, endpoint, sample, db_file, origin):
+    with receiver(site, repo, root) as (request, endpoint, sample, db_file, origin, relay, env):
         trap = 'company' if site == 'yu' else 'website'
         assert request(endpoint, sample | {trap: 'synthetic autofill'} )[0] == 422
         for token, status, code in [('fixture-invalid', 422, 'captcha_rejected'), ('fixture-expired', 422, 'captcha_rejected'),
@@ -174,11 +235,12 @@ def run(site, repo, root, samples, browser):
         assert telegram == outbound['mail']['body'].replace('\r\n', '\n')
         for keyword in ['Телефон', 'Синтетический', 'Согласие' if site == 'yu' else 'СОГЛАСИЕ', 'Квартир' if site != 'yu' else 'корпус']:
             assert keyword.lower() in telegram.lower(), (site, keyword)
+        check_relay(site, relay, env, db_file, replies[0][1]['id'], outbound)
         if samples:
             (samples/f'telegram-{site}.txt').write_text('\n\n'.join(outbound['telegram'])+'\n')
         if browser:
             subprocess.run(['node', ROOT/'tests/lead-protection-browser.cjs', site, origin, SITES[site]], check=True)
-        print(f'PASS {site}: HTTP, parallel replay, one-use token, protected queue and Telegram/mail parity')
+        print(f'PASS {site}: HTTP, parallel replay, one-use token, protected queue, Telegram/mail parity and packaged VPS receipts')
 
 
 if __name__ == '__main__':

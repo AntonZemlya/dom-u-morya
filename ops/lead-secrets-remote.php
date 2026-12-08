@@ -82,7 +82,7 @@ try {
     if (!$lock || !flock($lock, LOCK_EX)) {
         throw new RuntimeException();
     }
-    $current = \SiteLeads\settings($private);
+    $current = \SiteLeads\settings($private, strictVault: true);
     $new += $current;
     $new = array_intersect_key($new, array_flip(['site_key','server_key','bot_token','bot_username','chat_id']));
     $path = $private.'/lead-protection.json';

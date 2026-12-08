@@ -81,6 +81,15 @@ try {
     enqueue($queue, ['id'=>'at-end','body'=>'fixture'], 'ЖК', $first);
     $summary = siteSummary($dir, $dir.'/queue.sqlite3', $active, $first, $first);
     check($summary['accepted'] === 1 && $summary['delivery']['telegram']['waiting'] === 1, 'Half-open period; unique leads');
+    foreach (['captcha_unavailable', 'captcha_settings_unavailable', 'captcha_widget_unavailable', 'captcha_rejected'] as $code) {
+        sql($journal, "INSERT INTO events(ts,site,id,stage,code) VALUES(?,'dom-u-morya','fixture','captcha',?)", [$active, $code]);
+    }
+    $summary = siteSummary($dir, $dir.'/queue.sqlite3', $active, $first, $first);
+    check($summary['accepted'] === 1 && $summary['counts']['captcha_unavailable'] === 3
+        && $summary['counts']['captcha_rejected'] === 1, 'Technical fallbacks count separately from explicit blocks');
+    $document = reportDocument($active, $first, 4, false, array_fill_keys(array_keys(SiteLeads\REPORT_SITES), $summary));
+    check($document['send'] && str_contains($document['body'], 'Технические ошибки проверки SmartCaptcha: 3')
+        && str_contains($document['body'], 'Проверка SmartCaptcha не пройдена: 1'), 'Fallbacks appear in the existing report');
     $flags = ['telegram_transport'=>'vps', 'delivery_enabled'=>true, 'access_approved'=>true, 'telegram_target'=>str_repeat('a', 64)];
     sql($journal, "INSERT INTO health(stage,ts,code) VALUES('telegram',?,'verified')", [$first]);
     $summary = siteSummary($dir, $dir.'/queue.sqlite3', $active, $first, $first, $flags);

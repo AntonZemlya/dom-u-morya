@@ -109,13 +109,18 @@ function attemptId(string $key): string
     return substr(hash('sha256', $key), 0, 20);
 }
 
-/** Browser failure codes are application-owned; validation tokens are single-use. */
-function verify(array $cfg, mixed $token, string $host, string $dir, string $site, string $id, ?callable $http = null): string
+/** Browser fallback is an unverified signal and never overrides a submitted token. */
+function verify(array $cfg, mixed $token, string $host, string $dir, string $site, string $id, ?callable $http = null, mixed $fallback = null): string
 {
-    $code = captcha($cfg, $token, $host, $http);
+    $code = ($token === null || $token === '') ? match ($fallback) {
+        'settings' => 'captcha_settings_unavailable',
+        'widget' => 'captcha_widget_unavailable',
+        default => null,
+    } : null;
+    $code ??= captcha($cfg, $token, $host, $http);
     logEvent($dir, $site, $id, 'captcha', $code, [], match ($code) {
         'verified', 'captcha_rejected' => true,
-        'captcha_unavailable' => false,
+        'captcha_unavailable', 'captcha_settings_unavailable', 'captcha_widget_unavailable' => false,
         default => null,
     });
     return $code;

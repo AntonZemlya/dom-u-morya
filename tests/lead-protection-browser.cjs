@@ -2,21 +2,40 @@ const assert = require('node:assert/strict');
 const {randomUUID} = require('node:crypto');
 const {chromium, devices} = require('playwright');
 
-const [site, origin, host] = process.argv.slice(2);
+const [site, origin, host, ...modes] = process.argv.slice(2);
 const selectors = {
   house: {form:'#request-form', name:'#name-input', phone:'#phone-input', consent:'#consent-input', send:'#submit-btn', pending:'#form-status', error:'#form-status'},
   garden: {open:'footer [data-contact]', form:'.rq-form', name:'#rq-name', phone:'#rq-phone', consent:'#rq-consent', send:'#rq-submit', pending:'#rq-receipt', error:'#rq-submit-error'},
   yu: {open:'.yu-header-apply', form:'.yc-form', name:'#yc-name', phone:'#yc-phone', consent:'#yc-consent', send:'.yc-form .yc-submit', pending:'.yc-success p', error:'.yc-status'}
 }[site];
 
-(async () => {
-  const browser = await chromium.launch();
+async function scenario(browser, mode) {
+  const page = await browser.newPage({...devices['iPhone 13']});
+  const body = [];
+  let committed;
   try {
-    const page = await browser.newPage({...devices['iPhone 13']});
-    await page.route(url => url.origin !== origin, async route => {
-      if (new URL(route.request().url()).hostname !== 'smartcaptcha.cloud.yandex.ru') return route.abort();
+    await page.route('**/*', async route => {
+      const request = route.request();
+      const url = new URL(request.url());
+      if (url.origin === origin) {
+        const isLead = request.method() === 'POST' && /\/api\/leads?\.php$/.test(url.pathname);
+        if (isLead) {
+          body.push({data: request.postDataJSON(), key: request.headers()['idempotency-key']});
+          if (mode === 'loss' && !committed) {
+            const response = await route.fetch();
+            committed = await response.json();
+            assert.ok(response.ok() && committed.id && committed.delivery === 'pending');
+            return route.abort('connectionreset');
+          }
+        }
+        if (mode === 'module' && /\/lead-captcha\.js$/.test(url.pathname)) return route.abort();
+        if (mode === 'settings' && (url.pathname === '/api/form-status.php' || url.searchParams.has('captcha'))) {
+          return route.fulfill({status:503, json:{error:'fixture'}});
+        }
+        return route.continue();
+      }
+      if (url.hostname !== 'smartcaptcha.cloud.yandex.ru' || mode === 'widget') return route.abort();
       await route.fulfill({contentType:'application/javascript', body:`
-        window.tokenMode = 'outage';
         window.smartCaptcha = {
           render(element, options) {
             if (!options.invisible || !element.closest('form')) throw new Error('invisible config');
@@ -28,12 +47,17 @@ const selectors = {
           },
           subscribe(id, event, callback) { this.listeners[event] = callback; return () => {}; },
           execute() {
-            if (window.tokenMode === 'outage') return this.listeners['network-error']();
+            if ('${mode}' === 'silent') return;
+            if (['network', 'loss'].includes('${mode}')) return this.listeners['network-error']();
             const button = document.createElement('button');
             button.type = 'button'; button.textContent = 'Синтетическое задание';
             button.onclick = () => this.callback('fixture-valid:${host}:' + crypto.randomUUID().replaceAll('-', ''));
-            this.overlay.append(button);
+            const cancel = document.createElement('button');
+            cancel.type = 'button'; cancel.textContent = 'Закрыть проверку';
+            cancel.onclick = () => this.listeners['challenge-hidden']();
+            this.overlay.append(button, cancel);
             this.overlay.classList.add('SmartCaptcha-Overlay_visible');
+            this.listeners['challenge-visible']();
             button.focus();
           },
           destroy() { this.overlay.remove(); }
@@ -50,24 +74,49 @@ const selectors = {
     assert.equal(await trap.getAttribute('autocomplete'), 'off');
     const name = 'Синтетический браузер ' + randomUUID();
     await page.locator(selectors.name).fill(name);
-    // Browser autofill replaces the whole value and emits an input event.
     await page.locator(selectors.phone).fill(site === 'yu' ? '+70000000000' : '0000000000');
     await page.locator(selectors.consent).check();
     await page.locator(selectors.send).click();
-    await page.waitForFunction(selector => /Сервис проверки временно недоступен/.test(document.querySelector(selector)?.textContent), selectors.error);
-    assert.equal(await page.locator(selectors.name).inputValue(), name);
-    assert.equal(await trap.inputValue(), '');
-    await page.evaluate(() => { window.tokenMode = 'valid'; });
-    await page.locator(selectors.send).click();
-    const challenge = page.getByRole('button', {name:'Синтетическое задание'});
-    await challenge.waitFor();
-    if (site !== 'house') {
-      assert.equal(await challenge.evaluate(node => Boolean(node.closest('dialog[open]'))), true);
+    if (mode === 'normal') {
+      await page.getByRole('button', {name:'Закрыть проверку'}).click();
+      await page.waitForFunction(selector => /Проверка не пройдена/.test(document.querySelector(selector)?.textContent), selectors.error);
+      assert.equal(body.length, 0);
+      assert.equal(await page.locator(selectors.name).inputValue(), name);
+      await page.locator(selectors.send).click();
+      const challenge = page.getByRole('button', {name:'Синтетическое задание'});
+      await challenge.waitFor();
+      if (site !== 'house') assert.equal(await challenge.evaluate(node => Boolean(node.closest('dialog[open]'))), true);
+      // The technical widget timeout must never cancel a visible challenge.
+      await page.waitForTimeout(4250);
+      assert.equal(body.length, 0);
+      await challenge.press('Enter');
     }
-    await challenge.press('Enter');
-    await page.waitForFunction(selector => /Доставка уведомлений продолжается/.test(document.querySelector(selector)?.textContent), selectors.pending);
+    if (mode === 'loss') {
+      await page.waitForFunction(selector => /Не удалось подтвердить|Подтверждение приёма не получено|Нет подтверждения от сервера/.test(document.querySelector(selector)?.textContent), selectors.error);
+      assert.equal(await page.locator(selectors.name).inputValue(), name);
+      assert.equal(await page.locator(selectors.consent).isChecked(), true);
+      const replay = page.waitForResponse(response => /\/api\/leads?\.php$/.test(new URL(response.url()).pathname));
+      await page.locator(selectors.send).click();
+      const receipt = await (await replay).json();
+      assert.equal(receipt.id, committed.id);
+      assert.equal(receipt.duplicate, true);
+    }
+    await page.waitForFunction(selector => /Доставка уведомлений продолжается/.test(document.querySelector(selector)?.textContent), selectors.pending, {timeout: 12500});
+    assert.equal(body.length, mode === 'loss' ? 2 : 1);
+    assert.equal(body[0].data.captchaFallback, mode === 'normal' ? undefined : mode === 'settings' ? 'settings' : 'widget');
+    assert.equal(Boolean(body[0].data.captchaToken), mode === 'normal');
+    if (mode === 'loss') assert.deepEqual(body[1], body[0]);
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth+1), true);
-    console.log(`PASS ${site}: mobile form, autofill, keyboard, simulated challenge and retained input`);
+    console.log(`PASS ${site}: mobile form ${mode}`);
+  } finally {
+    await page.close();
+  }
+}
+
+(async () => {
+  const browser = await chromium.launch();
+  try {
+    for (const mode of modes.length ? modes : ['normal']) await scenario(browser, mode);
   } finally {
     await browser.close();
   }

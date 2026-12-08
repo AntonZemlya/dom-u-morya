@@ -88,7 +88,7 @@ function validate(string $raw): array {
     catch (\JsonException) { reject(400, 'invalid_json'); }
     if (!$data instanceof \stdClass) reject(400, 'invalid_json');
     $d = (array)$data;
-    $allowed = ['name','phone','consent','consentVersion','lotId','lotPrice','catalogVersion','category','planView','requestKind','email','channel','callTime','calculation','website','captchaToken'];
+    $allowed = ['name','phone','consent','consentVersion','lotId','lotPrice','catalogVersion','category','planView','requestKind','email','channel','callTime','calculation','website','captchaToken','captchaFallback'];
     if (array_diff(array_keys($d), $allowed)) reject(422, 'unknown_fields');
     if (($d['consent'] ?? false) !== true || ($d['consentVersion'] ?? '') !== CONSENT_VERSION) reject(422, 'consent_required');
     $v = ['name'=>text($d['name'] ?? null, 80, true), 'phone'=>text($d['phone'] ?? null, 12, true)];
@@ -401,8 +401,8 @@ function protectedAccept(array $server, string $raw, string $key, array $cfg, in
                 [$bucket, $now + 600]);
         }
         $code = \SiteLeads\verify($cfg['protection'], $body['captchaToken'] ?? null, parse_url(ORIGIN, PHP_URL_HOST),
-            $dir, 'dom-u-morya', $attempt);
-        if ($code !== 'verified') reject($code === 'captcha_unavailable' ? 503 : 422, $code);
+            $dir, 'dom-u-morya', $attempt, fallback: $body['captchaFallback'] ?? null);
+        if (in_array($code, ['captcha_required', 'captcha_rejected'], true)) reject(422, $code);
         $id = gmdate('Ymd', $now).'-'.bin2hex(random_bytes(8));
         \SiteLeads\sql($db, "INSERT INTO dom_attempts VALUES (?,?,?,?,?,'accepted')",
             [$keyHash,$fingerprint,$id,$now,$now+86400]);

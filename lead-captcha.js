@@ -4,6 +4,7 @@ export const captchaMessages = {
   captcha_unavailable: 'Сервис проверки временно недоступен. Данные сохранены в форме. Попробуйте позже.'
 };
 
+const technicalTimeout = 4000;
 let loading;
 function loadWidget() {
   if (window.smartCaptcha) return Promise.resolve(window.smartCaptcha);
@@ -22,7 +23,7 @@ function loadWidget() {
         resolve(window.smartCaptcha);
       }
     };
-    const timer = setTimeout(() => finish(true), 8000);
+    const timer = setTimeout(() => finish(true), technicalTimeout);
     window[callback] = () => finish(false);
     script.onerror = () => finish(true);
     script.src = 'https://smartcaptcha.cloud.yandex.ru/captcha.js?render=onload&onload=' + callback;
@@ -33,7 +34,7 @@ function loadWidget() {
 
 // SmartCaptcha appends its advanced iframe to body. A separate modal host keeps
 // that challenge above the form and reachable by keyboard when the form is modal.
-function challengeHost(form, overlays, cancel) {
+function challengeHost(form, overlays, cancel, visible) {
   if (!form.closest('dialog[open]')) return null;
   const overlay = [...document.body.children].find(node => node.classList.contains('SmartCaptcha-Overlay')
     && !overlays.has(node));
@@ -52,6 +53,7 @@ function challengeHost(form, overlays, cancel) {
     cancel();
   });
   const show = () => {
+    visible();
     if (!host.open) host.showModal();
   };
   const observer = new MutationObserver(() => {
@@ -82,13 +84,15 @@ async function tokenFor(form, cfg) {
   try {
     return await new Promise((resolve, reject) => {
       const fail = code => reject(new Error(code));
-      timer = setTimeout(() => fail('captcha_unavailable'), 180000);
+      const challengeVisible = () => clearTimeout(timer);
+      timer = setTimeout(() => fail('captcha_unavailable'), technicalTimeout);
       const overlays = new Set(document.body.querySelectorAll(':scope > .SmartCaptcha-Overlay'));
-      id = api.render(mount, {sitekey: cfg.siteKey, invisible: true, callback: resolve});
-      host = challengeHost(form, overlays, () => fail('captcha_rejected'));
-      if (host) {
-        subscriptions.push(api.subscribe(id, 'challenge-visible', host.show));
-      }
+      id = api.render(mount, {sitekey: cfg.siteKey, invisible: true, callback: token => {
+        if (typeof token === 'string' && token) resolve(token);
+        else fail('captcha_unavailable');
+      }});
+      host = challengeHost(form, overlays, () => fail('captcha_rejected'), challengeVisible);
+      subscriptions.push(api.subscribe(id, 'challenge-visible', host?.show ?? challengeVisible));
       for (const [event, code] of [
         ['network-error', 'captcha_unavailable'], ['javascript-error', 'captcha_unavailable'],
         ['token-expired', 'captcha_rejected'], ['challenge-hidden', 'captcha_rejected']
@@ -106,6 +110,8 @@ async function tokenFor(form, cfg) {
     try {
       subscriptions.forEach(unsubscribe => unsubscribe?.());
       if (id !== undefined) api.destroy(id);
+    } catch {
+      // Widget cleanup cannot change the verification outcome.
     } finally {
       host?.remove();
       mount.remove();
@@ -114,22 +120,36 @@ async function tokenFor(form, cfg) {
 }
 
 export async function captchaSettings(endpoint) {
-  const response = await fetch(endpoint, {cache: 'no-store', credentials: 'same-origin', signal: AbortSignal.timeout(6000)});
+  const response = await fetch(endpoint, {cache: 'no-store', credentials: 'same-origin', signal: AbortSignal.timeout(technicalTimeout)});
   if (!response.ok) throw new Error('captcha_unavailable');
-  return response.json();
+  const cfg = await response.json();
+  if (typeof cfg?.captchaRequired !== 'boolean') throw new Error('captcha_unavailable');
+  return cfg;
 }
 
 /** Replay a potentially committed request first, with its original key and token. */
 export async function submitWithCaptcha(form, attempt, settings, send) {
   if (attempt.replay) {
-    const response = await send(attempt.captchaToken);
+    const response = await send(attempt.captchaToken, attempt.captchaFallback);
     const result = await response.clone().json().catch(() => ({}));
     if (!['captcha_required', 'captcha_rejected'].includes(result.error || result.code)) return response;
     attempt.replay = false;
   }
-  attempt.captchaToken = await tokenFor(form, await settings());
+  attempt.captchaToken = '';
+  attempt.captchaFallback = null;
+  const cfg = await Promise.resolve().then(settings).catch(() => null);
+  if (!cfg || (cfg.captchaRequired !== false && !cfg.siteKey)) {
+    attempt.captchaFallback = 'settings';
+  } else {
+    try {
+      attempt.captchaToken = await tokenFor(form, cfg);
+    } catch (error) {
+      if (error.message === 'captcha_rejected') throw error;
+      attempt.captchaFallback = 'widget';
+    }
+  }
   attempt.replay = true;
-  const response = await send(attempt.captchaToken);
+  const response = await send(attempt.captchaToken, attempt.captchaFallback);
   const result = await response.clone().json().catch(() => ({}));
   if (['captcha_required', 'captcha_rejected', 'captcha_unavailable'].includes(result.error || result.code)) {
     attempt.replay = false;

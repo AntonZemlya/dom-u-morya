@@ -7,8 +7,16 @@ if (!function_exists('fixtureCaptcha')) {
     function fixtureCaptcha(string $url, array $params): array
     {
         $token = $params['token'] ?? '';
-        if ($token === 'fixture-outage') {
-            return [28, 0, null];
+        $error = match ($token) {
+            'fixture-outage' => [28, 0, null],
+            'fixture-http5xx' => [0, 503, null],
+            'fixture-malformed' => [0, 200, ['status' => 'ok', 'host' => []]],
+            'fixture-bot-rejected' => [0, 200, ['status' => 'failed', 'message' => '']],
+            'fixture-expired' => [0, 200, ['status' => 'failed', 'message' => 'Invalid or expired Token.']],
+            default => null,
+        };
+        if ($error !== null) {
+            return $error;
         }
         $data = explode(':', $token);
         if (count($data) === 3 && $data[0] === 'fixture-valid') {

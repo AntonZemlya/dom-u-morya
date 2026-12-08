@@ -53,9 +53,13 @@ function siteSummary(string $dir, string $queue, int $start, int $end, int $now,
         }
         $counts = ['honeypot' => 0, 'captcha_rejected' => 0, 'captcha_required' => 0, 'captcha_unavailable' => 0, 'other_attempts' => 0];
         foreach (sql($log, "SELECT code,COUNT(*) AS total FROM events WHERE ts>=? AND ts<? AND
-            ((stage='form' AND code IN ('honeypot','other_attempts')) OR (stage='captcha' AND code IN ('captcha_rejected','captcha_required','captcha_unavailable')))
+            ((stage='form' AND code IN ('honeypot','other_attempts')) OR (stage='captcha' AND code IN ('captcha_rejected','captcha_required','captcha_unavailable','captcha_settings_unavailable','captcha_widget_unavailable')))
             GROUP BY code", [$start, $end]) as $row) {
-            $counts[$row['code']] = (int)$row['total'];
+            $code = match ($row['code']) {
+                'captcha_settings_unavailable', 'captcha_widget_unavailable' => 'captcha_unavailable',
+                default => $row['code'],
+            };
+            $counts[$code] += (int)$row['total'];
         }
         $accepted = (int)sql($db, 'SELECT COUNT(*) FROM lead_outbox WHERE created>=? AND created<?', [$start, $end])->fetchColumn();
         $delivery = [];

@@ -38,29 +38,37 @@ function vaultKey(string $private): string
     return hash_hkdf('sha256', $key, 32, 'site-lead-protection:v1');
 }
 
-function settings(string $private): array
+function settings(string $private, bool $strictVault = false): array
 {
     $controls = array_intersect_key(privateJson($private.'/lead-controls.json'), array_flip([
         'active', 'delivery_enabled', 'access_approved', 'delivered_days', 'reporting_enabled', 'report_start',
         'telegram_transport', 'telegram_target',
     ]));
-    $vault = privateJson($private.'/lead-protection.json');
-    if (!$vault) {
+    try {
+        $vault = privateJson($private.'/lead-protection.json');
+        if (!$vault) {
+            return $controls;
+        }
+        $transport = $controls['telegram_transport'] ?? 'direct';
+        $direct = $transport === 'direct';
+        if (!isset($vault['ciphertext']) && PHP_SAPI === 'cli-server' && ($_SERVER['REMOTE_ADDR'] ?? '') === '127.0.0.1'
+            && defined('SITE_LEADS_TEST_CAPTCHA')) {
+            return $controls + ($direct ? $vault : array_intersect_key($vault, array_flip(['site_key','server_key']))); // Loopback fixture only.
+        }
+        $plain = openssl_decrypt(base64_decode($vault['ciphertext'] ?? '', true), 'aes-256-gcm', vaultKey($private),
+            OPENSSL_RAW_DATA, base64_decode($vault['nonce'] ?? '', true), base64_decode($vault['tag'] ?? '', true), 'lead-protection-v1');
+        if ($plain === false) {
+            throw new \RuntimeException('private_settings');
+        }
+        $fields = $direct ? ['site_key','server_key','bot_token','bot_username','chat_id'] : ['site_key','server_key'];
+        return $controls + array_intersect_key(json_decode($plain, true, 12, JSON_THROW_ON_ERROR), array_flip($fields));
+    } catch (\Throwable $error) {
+        if ($strictVault || ($controls['active'] ?? false) !== true) {
+            throw $error;
+        }
+        // The protected queue uses the active controls even if the optional secrets are unreadable.
         return $controls;
     }
-    $transport = $controls['telegram_transport'] ?? 'direct';
-    $direct = $transport === 'direct';
-    if (!isset($vault['ciphertext']) && PHP_SAPI === 'cli-server' && ($_SERVER['REMOTE_ADDR'] ?? '') === '127.0.0.1'
-        && defined('SITE_LEADS_TEST_CAPTCHA')) {
-        return $controls + ($direct ? $vault : array_intersect_key($vault, array_flip(['site_key','server_key']))); // Loopback fixture only.
-    }
-    $plain = openssl_decrypt(base64_decode($vault['ciphertext'] ?? '', true), 'aes-256-gcm', vaultKey($private),
-        OPENSSL_RAW_DATA, base64_decode($vault['nonce'] ?? '', true), base64_decode($vault['tag'] ?? '', true), 'lead-protection-v1');
-    if ($plain === false) {
-        throw new \RuntimeException('private_settings');
-    }
-    $fields = $direct ? ['site_key','server_key','bot_token','bot_username','chat_id'] : ['site_key','server_key'];
-    return $controls + array_intersect_key(json_decode($plain, true, 12, JSON_THROW_ON_ERROR), array_flip($fields));
 }
 
 function encryptSecrets(string $private, array $new): string
@@ -124,18 +132,24 @@ function captcha(array $cfg, mixed $token, string $host, ?callable $http = null)
         && defined('SITE_LEADS_TEST_CAPTCHA') && is_callable(SITE_LEADS_TEST_CAPTCHA)) {
         $http = SITE_LEADS_TEST_CAPTCHA;
     }
-    [$error, $status, $body] = ($http ?? post(...))(CAPTCHA_URL, ['secret' => $secret, 'token' => $token]);
+    try {
+        [$error, $status, $body] = ($http ?? post(...))(CAPTCHA_URL, ['secret' => $secret, 'token' => $token]);
+    } catch (\Throwable) {
+        return 'captcha_unavailable';
+    }
     if ($error || $status !== 200 || !is_array($body)) {
         return 'captcha_unavailable';
     }
     if (($body['status'] ?? '') === 'ok') {
-        return match ($body['host'] ?? '') {
-            $host => 'verified',
-            '' => 'captcha_unavailable',
-            default => 'captcha_rejected',
-        };
+        $domain = $body['host'] ?? null;
+        if (!is_string($domain) || $domain === '') {
+            return 'captcha_unavailable';
+        }
+        return $domain === $host ? 'verified' : 'captcha_rejected';
     }
-    return ($body['status'] ?? '') === 'failed' && ($body['message'] ?? '') === 'Invalid or expired Token'
+    $message = $body['message'] ?? null;
+    return ($body['status'] ?? '') === 'failed' && is_string($message)
+        && ($message === '' || rtrim($message, '.') === 'Invalid or expired Token')
         ? 'captcha_rejected' : 'captcha_unavailable';
 }
 
@@ -207,7 +221,7 @@ SQL);
 
 function fingerprint(array $raw, string $secret): string
 {
-    unset($raw['website'], $raw['company'], $raw['captchaToken']);
+    unset($raw['website'], $raw['company'], $raw['captchaToken'], $raw['captchaFallback']);
     return hash_hmac('sha256', json_encode($raw, JSON_THROW_ON_ERROR), $secret);
 }
 

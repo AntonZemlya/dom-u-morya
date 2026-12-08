@@ -212,10 +212,17 @@ def run(site, repo, root, samples, browser):
     with receiver(site, repo, root) as (request, endpoint, sample, db_file, origin, relay, env):
         trap = 'company' if site == 'yu' else 'website'
         assert request(endpoint, sample | {trap: 'synthetic autofill'} )[0] == 422
-        for token, status, code in [('fixture-invalid', 422, 'captcha_rejected'), ('fixture-expired', 422, 'captcha_rejected'),
-                                    ('fixture-outage', 503, 'captcha_unavailable'), ('', 422, 'captcha_required')]:
-            response = request(endpoint, sample | {'captchaToken':token})
-            assert response[0] == status and response[1].get('error', response[1].get('code')) == code, response
+        for proof, code in [
+            ({'captchaToken':'fixture-invalid', 'captchaFallback':'widget'}, 'captcha_rejected'),
+            ({'captchaToken':'fixture-expired'}, 'captcha_rejected'),
+            ({'captchaToken':'fixture-bot-rejected'}, 'captcha_rejected'),
+            ({}, 'captcha_required'),
+            ({'captchaFallback':'unexpected'}, 'captcha_required'),
+        ]:
+            response = request(endpoint, sample | proof)
+            assert response[0] == 422 and response[1].get('error', response[1].get('code')) == code, response
+        assert request(endpoint, sample | {'consent': False, 'captchaFallback':'widget'})[0] == 422
+        assert request(endpoint, sample | {trap: 'synthetic autofill', 'captchaFallback':'widget'})[0] == 422
         token = fixture_token(site)
         payload = sample | {'captchaToken':token}
         key = str(uuid4())
@@ -238,9 +245,49 @@ def run(site, repo, root, samples, browser):
         check_relay(site, relay, env, db_file, replies[0][1]['id'], outbound)
         if samples:
             (samples/f'telegram-{site}.txt').write_text('\n\n'.join(outbound['telegram'])+'\n')
-        if browser:
-            subprocess.run(['node', ROOT/'tests/lead-protection-browser.cjs', site, origin, SITES[site]], check=True)
-        print(f'PASS {site}: HTTP, parallel replay, one-use token, protected queue, Telegram/mail parity and packaged VPS receipts')
+        print(f'PASS {site}: HTTP including old fields and explicit rejection, protected queue, Telegram/mail parity and VPS receipts')
+
+    with receiver(site, repo, root.with_name(root.name+'-api-fallback')) as (request, endpoint, sample, db_file, _, _, _):
+        for fault in ('fixture-outage', 'fixture-http5xx', 'fixture-malformed'):
+            payload = sample | {'captchaToken': fault, 'name': 'Проверка службы '+fault}
+            key = str(uuid4())
+            status, reply = request(endpoint, payload, key)
+            assert status in (200, 201, 202) and reply['delivery'] == 'pending' and not reply['duplicate'], (site, fault, reply)
+            assert request(endpoint, payload | {'captchaFallback':'widget'}, key)[1]['id'] == reply['id']
+            with sqlite3.connect(db_file) as state:
+                assert state.execute('SELECT COUNT(*) FROM lead_outbox WHERE id=?', (reply['id'],)).fetchone() == (1,)
+                assert state.execute("SELECT COUNT(*) FROM lead_deliveries WHERE id=? AND state='PENDING'", (reply['id'],)).fetchone()[0] >= 2
+        journal = db_file.parent/'lead-journal.sqlite3'
+        with sqlite3.connect(journal) as log:
+            assert log.execute("SELECT COUNT(*) FROM events WHERE stage='captcha' AND code='captcha_unavailable'").fetchone() == (3,)
+
+    with receiver(site, repo, root.with_name(root.name+'-storage')) as (request, endpoint, sample, db_file, _, _, env):
+        status, reply = request(endpoint, sample | {'captchaFallback':'settings'})
+        assert status in (200, 201, 202) and reply['delivery'] == 'pending'
+        journal = db_file.parent/'lead-journal.sqlite3'
+        with sqlite3.connect(journal) as log:
+            assert log.execute("SELECT COUNT(*) FROM events WHERE stage='captcha' AND code='captcha_settings_unavailable'").fetchone() == (1,)
+        with sqlite3.connect(db_file) as state:
+            state.execute("CREATE TRIGGER broken_storage BEFORE INSERT ON lead_outbox BEGIN SELECT RAISE(ABORT,'fixture'); END")
+        payload = sample | {'name':'Проверка недоступной записи', 'captchaFallback':'widget'}
+        key = str(uuid4())
+        assert request(endpoint, payload, key)[0] >= 500
+        with sqlite3.connect(db_file) as state:
+            assert state.execute('SELECT COUNT(*) FROM lead_outbox').fetchone() == (1,)
+            state.execute('DROP TRIGGER broken_storage')
+        journal.chmod(0o644)
+        private_file(Path(env['LEAD_FIXTURE_DIR'])/'lead-protection.json', '{')
+        status, reply = request(endpoint, payload, key)
+        assert status in (200, 201, 202) and reply['delivery'] == 'pending' and not reply['duplicate'], (site, reply)
+        with sqlite3.connect(db_file) as state:
+            assert state.execute('SELECT COUNT(*) FROM lead_outbox').fetchone() == (2,)
+        assert request(endpoint, payload, key)[1]['duplicate'] is True
+    print(f'PASS {site}: DNS/timeout, HTTP 5xx, malformed API, unavailable settings/journal, durable receipt and retry')
+
+    if browser:
+        for index, modes in enumerate((('normal', 'network', 'loss'), ('widget', 'module', 'settings'), ('silent',))):
+            with receiver(site, repo, root.with_name(root.name+f'-browser-{index}')) as (_, _, _, _, origin, _, _):
+                subprocess.run(['node', ROOT/'tests/lead-protection-browser.cjs', site, origin, SITES[site], *modes], check=True)
 
 
 if __name__ == '__main__':

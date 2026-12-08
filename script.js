@@ -968,18 +968,20 @@ async function handleSubmit(){
   const captcha = await import('./lead-captcha.js').catch(() => null);
   let failureMessage = 'Ответ сервера не подтвердил приём. Позвоните или напишите агентству.';
   try {
-    if (!captcha) throw new Error('captcha_unavailable');
-    const response = await captcha.submitWithCaptcha(document.getElementById('request-form'), attempt, () => state.captcha, token =>
-      fetch('api/lead.php', {method:'POST', credentials:'same-origin', cache:'no-store',
+    const send = (token, fallback) => fetch('api/lead.php', {method:'POST', credentials:'same-origin', cache:'no-store',
       headers:{'Content-Type':'application/json','X-Lead-Request':'1','Idempotency-Key':attempt.key},
-      body:JSON.stringify(token ? {...payload, captchaToken:token} : payload), signal:AbortSignal.timeout(12000)}));
+      body:JSON.stringify({...payload, ...(token ? {captchaToken:token} : {}), ...(fallback ? {captchaFallback:fallback} : {})}),
+      signal:AbortSignal.timeout(12000)});
+    const response = await (captcha
+      ? captcha.submitWithCaptcha(document.getElementById('request-form'), attempt, () => state.captcha, send)
+      : send('', 'widget'));
     const result = await response.json();
     if (response.status !== 202 || result.ok !== true || !/^\d{8}-[a-f0-9]{16}$/.test(result.id)) {
       const messages = {422:'Проверьте имя, телефон, выбранную квартиру и отдельное согласие.',
         429:'Слишком много попыток. Попробуйте через 10 минут или позвоните агентству.',
         409:'Повторная отправка остановлена. Уточните приём запроса по телефону агентства.',
         503:'Приём через форму временно недоступен. Позвоните или напишите агентству.'};
-      failureMessage = captcha.captchaMessages[result.error] || {
+      failureMessage = captcha?.captchaMessages[result.error] || {
         catalog_reload_required: 'Обновите страницу перед отправкой заявки на квартиру или свяжитесь с агентством.',
         price_mismatch: 'Стоимость в расчёте отличается от цены квартиры. Обновите страницу и проверьте условия.',
         catalog_price_changed: 'Цена или наличие квартиры изменились. Обновите страницу и проверьте предложение перед отправкой.',
@@ -1045,15 +1047,21 @@ function renderContactArea(){
   const local = ['127.0.0.1','localhost'].includes(location.hostname);
   if (local && !new URLSearchParams(location.search).has('form-qa')) return;
   const controller = new AbortController();
-  const timer = setTimeout(()=>controller.abort(), 5000);
+  const timer = setTimeout(()=>controller.abort(), 4000);
   fetch('api/form-status.php', {cache:'no-store', credentials:'same-origin', signal:controller.signal})
     .then(r=>r.ok ? r.json() : null).then(result=>{
-      state.captcha = {captchaRequired: result?.captchaRequired === true, siteKey: result?.siteKey};
-      state.formEnabled = result?.enabled === true && result.consentVersion === '2026-10-31';
-      // Keep the disabled/no-JS fallback, but no redundant explanation on an active form.
+      if (typeof result?.enabled !== 'boolean') throw new Error('settings_unavailable');
+      state.captcha = {captchaRequired: result.captchaRequired === true, siteKey: result.siteKey};
+      state.formEnabled = result.enabled && result.consentVersion === '2026-10-31';
+    }).catch(()=>{
+      // The POST handler still enforces the server's form and consent settings.
+      state.captcha = null;
+      state.formEnabled = true;
+    }).finally(()=>{
+      clearTimeout(timer);
       document.getElementById('form-availability').hidden = state.formEnabled;
       updateForm();
-    }).catch(()=>{}).finally(()=>clearTimeout(timer));
+    });
 }
 
 /* ================= init ================= */

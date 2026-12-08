@@ -26,6 +26,7 @@ try {
     $sk = $home.'/.sadovye-kvartaly/private';
     $yu = $home.'/.zhk-u';
     $paths = ['dom-u-morya' => $state, 'sadovye-kvartaly' => $sk, 'zhk-u' => $yu.'/state'];
+    $controlRoots = ['sadovye-kvartaly' => $sk, 'zhk-u' => $yu];
     $db = \SiteLeads\privateDatabase($state.'/lead-report.sqlite3');
     $lockfile = $state.'/lead-report.lock';
     $lock = is_link($lockfile) ? false : fopen($lockfile, 'c');
@@ -50,11 +51,16 @@ try {
     }
     $now = time();
     \SiteLeads\stageNotices($db, $paths, $start, $now);
-    \SiteLeads\stageReport($db, $start, $now, static function (int $from, int $to) use ($paths, $now): array {
+    \SiteLeads\stageReport($db, $start, $now, static function (int $from, int $to) use ($paths, $now, $settings, $controlRoots): array {
         $results = [];
         foreach ($paths as $site => $dir) {
             $file = $site === 'dom-u-morya' ? '/lead-outbox.sqlite3' : '/leads.sqlite3';
-            $results[$site] = \SiteLeads\siteSummary($dir, $dir.$file, $from, $to, $now);
+            try {
+                $controls = $site === 'dom-u-morya' ? $settings : \SiteLeads\privateJson($controlRoots[$site].'/lead-controls.json');
+                $results[$site] = \SiteLeads\siteSummary($dir, $dir.$file, $from, $to, $now, $controls);
+            } catch (\Throwable) {
+                $results[$site] = null;
+            }
         }
         return $results;
     });

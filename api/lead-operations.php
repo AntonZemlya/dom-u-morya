@@ -5,6 +5,8 @@ namespace SiteLeads;
 
 use PDO;
 
+require_once __DIR__.'/lead-relay.php';
+
 const JOURNAL_DAYS = 14;
 const JOURNAL_ROWS = 4096;
 const JOURNAL_BYTES = 4 * 1024 * 1024;
@@ -126,8 +128,14 @@ function worker(PDO $db, string $dir, string $site, array $cfg, callable $mail, 
     $journal = journal($dir);
     $now = time();
     if ($mode === 'status') {
+        $relay = null;
+        if (telegramMode($cfg) === 'vps' && sql($db, "SELECT 1 FROM sqlite_master WHERE type='table' AND name='lead_relay_state'")->fetchColumn()) {
+            $relay = sql($db, 'SELECT heartbeat,health FROM lead_relay_state WHERE singleton=1')->fetch(PDO::FETCH_ASSOC);
+        }
         echo json_encode([
             'queue' => sql($db, 'SELECT channel,state,COUNT(*) AS total,MIN(due) AS oldest_due FROM lead_deliveries GROUP BY channel,state')->fetchAll(PDO::FETCH_ASSOC),
+            'telegram_transport' => telegramMode($cfg),
+            'telegram_relay' => $relay,
             'health' => sql($journal, 'SELECT * FROM health')->fetchAll(PDO::FETCH_ASSOC),
             'incidents' => sql($journal, 'SELECT stage,hits,last FROM incidents WHERE active=1')->fetchAll(PDO::FETCH_ASSOC),
             'notices' => sql($journal, 'SELECT ts,site,stage,code FROM notices WHERE published=0 ORDER BY seq')->fetchAll(PDO::FETCH_ASSOC),
@@ -142,6 +150,9 @@ function worker(PDO $db, string $dir, string $site, array $cfg, callable $mail, 
         }
         return 0;
     }
+    if ($mode === 'relay-disarm') {
+        return relayDisarm($db, $dir, $cfg);
+    }
     if ($mode === 'resolve') {
         $result = reconcile($db, $args);
         if ($result === 0) {
@@ -151,6 +162,7 @@ function worker(PDO $db, string $dir, string $site, array $cfg, callable $mail, 
         return $result;
     }
     if ($mode === 'maintenance') {
+        relayMaintenance($db, $dir, $site, $cfg, $now);
         maintenance($db, $now, $cfg['delivered_days'] ?? null);
         rotate($journal, $now);
         $journal->exec('PRAGMA incremental_vacuum(128)');
@@ -162,7 +174,7 @@ function worker(PDO $db, string $dir, string $site, array $cfg, callable $mail, 
         return 0;
     }
     if (!in_array($mode, ['mail', 'telegram'], true)) {
-        fwrite(STDERR, "Usage: mail | telegram | maintenance | status | inspect ID | resolve ID CHANNEL PART sent|retry [MESSAGE_ID]\n");
+        fwrite(STDERR, "Usage: mail | telegram | maintenance | status | relay-disarm | inspect ID | resolve ID CHANNEL PART sent|retry [MESSAGE_ID]\n");
         return 2;
     }
     if (($cfg['delivery_enabled'] ?? false) !== true) {
@@ -186,6 +198,9 @@ function worker(PDO $db, string $dir, string $site, array $cfg, callable $mail, 
         }
     }
     if ($mode === 'telegram') {
+        if (telegramMode($cfg) !== 'direct' || !relayGuardDirect($db)) {
+            return 0;
+        }
         $configured = (string)($cfg['chat_id'] ?? '');
         $last = sql($db, 'SELECT verified FROM lead_destination WHERE configured=?', [$configured])->fetchColumn();
         $chat = ($cfg['access_approved'] ?? false) === true
@@ -204,7 +219,8 @@ function worker(PDO $db, string $dir, string $site, array $cfg, callable $mail, 
             return $result;
         };
     }
-    drain($db, $dir, $mode, $send, $record);
+    drain($db, $dir, $mode, $send, $record,
+        guard: $mode === 'telegram' ? static fn(): bool => relayGuardDirect($db) : null);
     return 0;
 }
 
@@ -220,8 +236,14 @@ function reconcile(PDO $db, array $args): int
         $query = sql($db, "UPDATE lead_deliveries SET state=?,attempts=0,due=?,updated=?,code=?,message_id=?
             WHERE id=? AND channel=? AND part=? AND state IN ('UNCERTAIN','FAILED')",
             [$choice === 'sent' ? 'SENT' : 'PENDING', time(), time(), 'operator_'.$choice, $message ?: null, $id, $channel, $part]);
+        if ($query->rowCount() !== 1) {
+            return 1;
+        }
+        if ($channel === 'telegram') {
+            relayRevoke($db, $id, (int)$part);
+        }
         finish($db, $id);
-        return $query->rowCount() === 1 ? 0 : 1;
+        return 0;
     });
 }
 

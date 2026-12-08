@@ -38,7 +38,7 @@ CREATE TABLE IF NOT EXISTS report_mail (
 SQL);
 }
 
-function siteSummary(string $dir, string $queue, int $start, int $end, int $now): ?array
+function siteSummary(string $dir, string $queue, int $start, int $end, int $now, array $controls = []): ?array
 {
     try {
         $path = $dir.'/lead-journal.sqlite3';
@@ -74,21 +74,44 @@ function siteSummary(string $dir, string $queue, int $start, int $end, int $now)
             }
         }
         $health = sql($log, 'SELECT stage,ts,code FROM health')->fetchAll(PDO::FETCH_UNIQUE | PDO::FETCH_ASSOC);
+        $viaVps = telegramMode($controls) === 'vps';
+        if ($viaVps) {
+            $health['telegram'] = null;
+            if (($controls['delivery_enabled'] ?? false) === true && ($controls['access_approved'] ?? false) === true
+                && relayToken($controls['telegram_target'] ?? null)
+                && sql($db, "SELECT 1 FROM sqlite_master WHERE type='table' AND name='lead_relay_state'")->fetchColumn()) {
+                $health['telegram'] = sql($db, 'SELECT heartbeat AS ts,health AS code FROM lead_relay_state WHERE target=?',
+                    [$controls['telegram_target']])->fetch(PDO::FETCH_ASSOC) ?: null;
+            }
+        }
         $incidents = (int)sql($log, 'SELECT COUNT(*) FROM incidents WHERE active=1')->fetchColumn();
         $technical = (int)sql($log, "SELECT COUNT(*) FROM events WHERE ts>=? AND ts<? AND
             stage IN ('mail','telegram','telegram_check','captcha_probe','smtp_config')
-            AND code NOT IN ('confirmed','verified','reachable','ok')", [$start, $end])->fetchColumn();
+            AND code NOT IN ('confirmed','verified','reachable','ok','relay_verified','relay_cooldown')", [$start, $end])->fetchColumn();
         $check = [];
         $unhealthy = false;
         foreach (['captcha_probe'=>'SmartCaptcha', 'mail'=>'Почта', 'telegram'=>'Telegram', 'maintenance'=>'Очистка'] as $stage => $label) {
             $row = $health[$stage] ?? null;
-            $recent = $row && $row['ts'] >= $now - ($stage === 'maintenance' ? 9000 : 1200);
-            $passed = $recent && in_array($row['code'], ['ok', 'reachable', 'verified'], true);
+            $maxAge = $stage === 'maintenance' ? 9000 : 1200;
+            if ($stage === 'telegram' && $viaVps) $maxAge = RELAY_FRESH;
+            $recent = $row && $row['ts'] >= $now - $maxAge;
+            $passed = $recent && in_array($row['code'], ['ok', 'reachable', 'verified', 'relay_verified', 'relay_cooldown'], true);
             $unhealthy = $unhealthy || !$passed;
-            $description = !$recent ? 'нет свежих данных' : (!$passed ? 'ошибка' : match ($stage) {
+            $description = !$recent
+                ? ($stage === 'telegram' && $viaVps ? 'нет свежего сигнала VPS' : 'нет свежих данных')
+                : (!$passed ? match ($row['code']) {
+                    'relay_api_unavailable' => 'VPS не получил ответ Telegram API',
+                    'relay_group_unavailable' => 'VPS не подтвердил группу или права бота',
+                    'relay_storage' => 'очередь VPS требует сверки квитанций',
+                    default => 'ошибка',
+                } : match ($stage) {
                 'captcha_probe' => 'API ответил на диагностический запрос',
                 'mail' => 'конфигурация и обработчик доступны',
-                'telegram' => 'проверены группа и права',
+                'telegram' => match ($row['code']) {
+                    'relay_verified' => 'VPS, связь с Jino и права группы подтверждены',
+                    'relay_cooldown' => 'VPS и группа доступны, очередь ждёт разрешённого времени отправки',
+                    default => 'проверены группа и права',
+                },
                 default => 'выполнена',
             });
             $check[] = $label.' — '.$description.($recent ? ' ('.reportTime($row['ts']).' МСК)' : '');

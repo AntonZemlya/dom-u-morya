@@ -72,6 +72,11 @@ try {
         || fileowner($private) !== posix_geteuid()) {
         throw new RuntimeException();
     }
+    $controls = \SiteLeads\privateJson($private.'/lead-controls.json');
+    if ($request['kind'] === 'telegram' && ($controls['telegram_transport'] ?? 'direct') !== 'direct') {
+        fwrite(STDERR, "Токен Telegram для этого режима вводится только на VPS.\n");
+        exit(1);
+    }
     $lockPath = $private.'/lead-protection.lock';
     $lock = is_link($lockPath) ? false : fopen($lockPath, 'c');
     if (!$lock || !flock($lock, LOCK_EX)) {

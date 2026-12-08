@@ -42,23 +42,25 @@ function settings(string $private): array
 {
     $controls = array_intersect_key(privateJson($private.'/lead-controls.json'), array_flip([
         'active', 'delivery_enabled', 'access_approved', 'delivered_days', 'reporting_enabled', 'report_start',
+        'telegram_transport', 'telegram_target',
     ]));
     $vault = privateJson($private.'/lead-protection.json');
     if (!$vault) {
         return $controls;
     }
+    $transport = $controls['telegram_transport'] ?? 'direct';
+    $direct = $transport === 'direct';
     if (!isset($vault['ciphertext']) && PHP_SAPI === 'cli-server' && ($_SERVER['REMOTE_ADDR'] ?? '') === '127.0.0.1'
         && defined('SITE_LEADS_TEST_CAPTCHA')) {
-        return $controls + $vault; // Loopback fixture only.
+        return $controls + ($direct ? $vault : array_intersect_key($vault, array_flip(['site_key','server_key']))); // Loopback fixture only.
     }
     $plain = openssl_decrypt(base64_decode($vault['ciphertext'] ?? '', true), 'aes-256-gcm', vaultKey($private),
         OPENSSL_RAW_DATA, base64_decode($vault['nonce'] ?? '', true), base64_decode($vault['tag'] ?? '', true), 'lead-protection-v1');
     if ($plain === false) {
         throw new \RuntimeException('private_settings');
     }
-    return $controls + array_intersect_key(json_decode($plain, true, 12, JSON_THROW_ON_ERROR), array_flip([
-        'site_key', 'server_key', 'bot_token', 'bot_username', 'chat_id',
-    ]));
+    $fields = $direct ? ['site_key','server_key','bot_token','bot_username','chat_id'] : ['site_key','server_key'];
+    return $controls + array_intersect_key(json_decode($plain, true, 12, JSON_THROW_ON_ERROR), array_flip($fields));
 }
 
 function encryptSecrets(string $private, array $new): string
@@ -347,7 +349,7 @@ function telegram(array $cfg, string $text, string $chat, ?callable $http = null
 }
 
 /** One worker per direction; an interrupted in-flight delivery must be reconciled. */
-function drain(PDO $db, string $dir, string $channel, callable $send, callable $event, int $limit = 20): void
+function drain(PDO $db, string $dir, string $channel, callable $send, callable $event, int $limit = 20, ?callable $guard = null): void
 {
     $path = $dir.'/lead-'.$channel.'.lock';
     if (is_link($path)) {
@@ -358,7 +360,7 @@ function drain(PDO $db, string $dir, string $channel, callable $send, callable $
         throw new \RuntimeException('private_lock');
     }
     try {
-        if (!flock($lock, LOCK_EX | LOCK_NB)) {
+        if (!flock($lock, LOCK_EX | LOCK_NB) || ($guard !== null && !$guard())) {
             return;
         }
         foreach (sql($db, "SELECT id,part FROM lead_deliveries WHERE channel=? AND state='SENDING'", [$channel])->fetchAll(PDO::FETCH_ASSOC) as $row) {

@@ -3,7 +3,7 @@ declare(strict_types=1);
 require __DIR__.'/../api/lead-delivery.php';
 require __DIR__.'/../api/lead-operations.php';
 require __DIR__.'/../api/lead-reporting.php';
-use function SiteLeads\{enqueue, journal, reportBoundary, reportDocument, reportingSchema, schema, sendReports, siteSummary, sql, stageNotices, stageReport};
+use function SiteLeads\{enqueue, journal, reportBoundary, reportDocument, reportingSchema, relaySchema, schema, sendReports, siteSummary, sql, stageNotices, stageReport};
 
 function check(bool $test, string $failure): void
 {
@@ -22,7 +22,7 @@ reportingSchema($db);
 $zero = array_fill_keys(['delivered', 'waiting', 'failed', 'uncertain'], 0);
 $healthy = ['counts' => ['honeypot'=>0,'captcha_required'=>0,'captcha_rejected'=>0,'captcha_unavailable'=>0],
     'accepted'=>0, 'delivery'=>['mail'=>$zero,'telegram'=>$zero], 'attention'=>false, 'technical'=>0,
-    'check'=>['SmartCaptcha — API ответил на диагностический запрос','Почта — обработчик доступен','Telegram — проверены группа и права']];
+    'check'=>['SmartCaptcha — API ответил на диагностический запрос','Почта — обработчик доступен','Telegram — VPS, связь с Jino и права группы подтверждены (09.12.2026 09:29 МСК)']];
 $rows = array_fill_keys(array_keys(SiteLeads\REPORT_SITES), $healthy);
 $lookup = static fn() => $rows;
 $count = static fn() => (int)sql($db, 'SELECT COUNT(*) FROM report_mail')->fetchColumn();
@@ -41,6 +41,9 @@ $rows['dom-u-morya']['counts']['captcha_unavailable'] = 2;
 $rows['dom-u-morya']['delivery']['mail']['waiting'] = 1;
 $rows['dom-u-morya']['delivery']['telegram']['uncertain'] = 1;
 $rows['dom-u-morya']['attention'] = true;
+$rows['dom-u-morya']['check'][2] = 'Telegram — нет свежего сигнала VPS';
+$rows['sadovye-kvartaly']['check'][2] = 'Telegram — VPS не подтвердил группу или права бота (15.12.2026 10:28 МСК)';
+$rows['sadovye-kvartaly']['attention'] = true;
 stageReport($db, $active, $first+6*86400+3600, static fn() => $rows);
 check($count() === 4, 'One report covers missed boundaries');
 $overdue = sql($db,'SELECT body FROM report_mail ORDER BY ts DESC LIMIT 1')->fetchColumn();
@@ -78,6 +81,20 @@ try {
     enqueue($queue, ['id'=>'at-end','body'=>'fixture'], 'ЖК', $first);
     $summary = siteSummary($dir, $dir.'/queue.sqlite3', $active, $first, $first);
     check($summary['accepted'] === 1 && $summary['delivery']['telegram']['waiting'] === 1, 'Half-open period; unique leads');
+    $flags = ['telegram_transport'=>'vps', 'delivery_enabled'=>true, 'access_approved'=>true, 'telegram_target'=>str_repeat('a', 64)];
+    sql($journal, "INSERT INTO health(stage,ts,code) VALUES('telegram',?,'verified')", [$first]);
+    $summary = siteSummary($dir, $dir.'/queue.sqlite3', $active, $first, $first, $flags);
+    check(in_array('Telegram — нет свежего сигнала VPS', $summary['check'], true), 'Direct diagnostics do not pass for VPS');
+    relaySchema($queue);
+    sql($queue, "UPDATE lead_relay_state SET target=?,heartbeat=?,health='relay_verified'", [$flags['telegram_target'], $first-10]);
+    $summary = siteSummary($dir, $dir.'/queue.sqlite3', $active, $first, $first, $flags);
+    check(str_contains(implode(' ', $summary['check']), 'связь с Jino и права группы подтверждены'), 'Matching VPS heartbeat confirms transport and group');
+    sql($queue, "UPDATE lead_relay_state SET health='relay_group_unavailable'");
+    $summary = siteSummary($dir, $dir.'/queue.sqlite3', $active, $first, $first, $flags);
+    check(str_contains(implode(' ', $summary['check']), 'не подтвердил группу или права'), 'VPS group failure is explicit');
+    sql($queue, "UPDATE lead_relay_state SET heartbeat=?,health='relay_verified'", [$first-181]);
+    $summary = siteSummary($dir, $dir.'/queue.sqlite3', $active, $first, $first, $flags);
+    check(in_array('Telegram — нет свежего сигнала VPS', $summary['check'], true), 'Stale VPS heartbeat is missing data');
     $journal->exec("UPDATE coverage SET cutoff=$first WHERE kind='journal'");
     check(siteSummary($dir, $dir.'/queue.sqlite3', $active, $first, $first) === null, 'Truncated period is unavailable');
     sql($journal, "INSERT INTO notices(ts,site,stage,code) VALUES(?,'dom-u-morya','captcha','incident'),(?,'dom-u-morya','captcha','recovered')", [$first, $first+1]);
@@ -97,4 +114,4 @@ if (!empty($argv[1])) {
     file_put_contents($argv[1].'/report-normal.txt', reportDocument($active, $first, 1, false, $normal)['body']."\n");
     file_put_contents($argv[1].'/report-problems.txt', $overdue."\n");
 }
-echo "PASS: Moscow cutoffs, startup, conditional/report catch-up, missing data, SMTP dedup and incidences\n";
+echo "PASS: Moscow cutoffs, startup, conditional/report catch-up, missing data, SMTP dedup, VPS heartbeat and incidents\n";

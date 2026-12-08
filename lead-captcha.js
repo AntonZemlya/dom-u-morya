@@ -31,8 +31,45 @@ function loadWidget() {
   return loading;
 }
 
+// SmartCaptcha appends its advanced iframe to body. A separate modal host keeps
+// that challenge above the form and reachable by keyboard when the form is modal.
+function challengeHost(form, overlays, cancel) {
+  if (!form.closest('dialog[open]')) return null;
+  const overlay = [...document.body.children].find(node => node.classList.contains('SmartCaptcha-Overlay')
+    && !overlays.has(node));
+  if (!overlay) return null;
+  const host = document.createElement('dialog');
+  host.setAttribute('aria-label', 'Проверка отправки заявки');
+  Object.assign(host.style, {
+    position:'fixed', inset:'0', width:'100%', height:'100%', maxWidth:'none', maxHeight:'none',
+    margin:'0', padding:'0', border:'0', background:'transparent', overflow:'visible'
+  });
+  document.body.append(host);
+  if (typeof host.moveBefore === 'function') host.moveBefore(overlay, null);
+  else host.append(overlay); // Reparent before execute, while the iframe is initializing.
+  host.addEventListener('cancel', event => {
+    event.preventDefault();
+    cancel();
+  });
+  const show = () => {
+    if (!host.open) host.showModal();
+  };
+  const observer = new MutationObserver(() => {
+    if (overlay.classList.contains('SmartCaptcha-Overlay_visible')) show();
+  });
+  observer.observe(overlay, {attributes:true, attributeFilter:['class']});
+  return {
+    show,
+    remove() {
+      observer.disconnect();
+      if (host.open) host.close();
+      host.remove();
+    }
+  };
+}
+
 async function tokenFor(form, cfg) {
-  if (cfg?.captchaRequired !== true && cfg?.captchaRequired === false) return '';
+  if (cfg?.captchaRequired === false) return '';
   if (!cfg?.siteKey) throw new Error('captcha_unavailable');
   const api = await loadWidget();
   if (!form.isConnected) throw new Error('captcha_unavailable');
@@ -40,12 +77,18 @@ async function tokenFor(form, cfg) {
   form.append(mount);
   let id;
   let timer;
+  let host;
   const subscriptions = [];
   try {
     return await new Promise((resolve, reject) => {
       const fail = code => reject(new Error(code));
       timer = setTimeout(() => fail('captcha_unavailable'), 180000);
+      const overlays = new Set(document.body.querySelectorAll(':scope > .SmartCaptcha-Overlay'));
       id = api.render(mount, {sitekey: cfg.siteKey, invisible: true, callback: resolve});
+      host = challengeHost(form, overlays, () => fail('captcha_rejected'));
+      if (host) {
+        subscriptions.push(api.subscribe(id, 'challenge-visible', host.show));
+      }
       for (const [event, code] of [
         ['network-error', 'captcha_unavailable'], ['javascript-error', 'captcha_unavailable'],
         ['token-expired', 'captcha_rejected'], ['challenge-hidden', 'captcha_rejected']
@@ -64,6 +107,7 @@ async function tokenFor(form, cfg) {
       subscriptions.forEach(unsubscribe => unsubscribe?.());
       if (id !== undefined) api.destroy(id);
     } finally {
+      host?.remove();
       mount.remove();
     }
   }

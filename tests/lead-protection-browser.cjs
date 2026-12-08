@@ -20,7 +20,11 @@ const selectors = {
         window.smartCaptcha = {
           render(element, options) {
             if (!options.invisible || !element.closest('form')) throw new Error('invisible config');
-            this.callback = options.callback; this.element = element; this.listeners = {}; return 0;
+            this.callback = options.callback; this.listeners = {};
+            this.overlay = document.createElement('div');
+            this.overlay.className = 'SmartCaptcha-Overlay';
+            document.body.append(this.overlay);
+            return 0;
           },
           subscribe(id, event, callback) { this.listeners[event] = callback; return () => {}; },
           execute() {
@@ -28,9 +32,11 @@ const selectors = {
             const button = document.createElement('button');
             button.type = 'button'; button.textContent = 'Синтетическое задание';
             button.onclick = () => this.callback('fixture-valid:${host}:' + crypto.randomUUID().replaceAll('-', ''));
-            this.element.append(button); button.focus();
+            this.overlay.append(button);
+            this.overlay.classList.add('SmartCaptcha-Overlay_visible');
+            button.focus();
           },
-          destroy() {}
+          destroy() { this.overlay.remove(); }
         };
         window.__siteLeadCaptchaReady();
       `});
@@ -53,7 +59,12 @@ const selectors = {
     assert.equal(await trap.inputValue(), '');
     await page.evaluate(() => { window.tokenMode = 'valid'; });
     await page.locator(selectors.send).click();
-    await page.getByRole('button', {name:'Синтетическое задание'}).press('Enter');
+    const challenge = page.getByRole('button', {name:'Синтетическое задание'});
+    await challenge.waitFor();
+    if (site !== 'house') {
+      assert.equal(await challenge.evaluate(node => Boolean(node.closest('dialog[open]'))), true);
+    }
+    await challenge.press('Enter');
     await page.waitForFunction(selector => /Доставка уведомлений продолжается/.test(document.querySelector(selector)?.textContent), selectors.pending);
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth+1), true);
     console.log(`PASS ${site}: mobile form, autofill, keyboard, simulated challenge and retained input`);

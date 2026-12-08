@@ -85,7 +85,7 @@ test('receipt adapter checks operation/expiry and immutable server document matc
  const p={action:'validate',purpose:c.purpose,consentVersion:c.analyticsConsentVersion};
  const a=createReceiptAdapter(async()=>({ok:true,json:async()=>receipt(p)}),'/api/analytics-consent.php');assert.ok(await a(p));
  for(const patch of [{action:'allow'},{expiresAt:0},{mode:'mock-only'}])await assert.rejects(createReceiptAdapter(async()=>({ok:true,json:async()=>({...receipt(p),...patch})}),'x')(p));
- const text=fs.readFileSync('ops/analytics/consent-analytics-2026-11-03-v2.txt','utf8');const php=fs.readFileSync('api/analytics-document.php','utf8');assert.ok(php.includes(text));
+ const text=fs.readFileSync('ops/analytics/consent-analytics-2026-12-09-v3.txt','utf8');const php=fs.readFileSync('api/analytics-document.php','utf8');assert.ok(php.includes(text));
  for(const paragraph of text.trim().split('\n\n'))assert.ok(fs.readFileSync('consent-analytics.html','utf8').includes('<p>'+paragraph.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('\n','<br>')+'</p>'));
  const digest=createHash('sha256').update(text).digest('hex');assert.equal(digest.length,64);
  for(const name of ['index.html','privacy.html','consent-personal-data.html','consent-analytics.html']){const html=fs.readFileSync(name,'utf8');assert.ok(html.includes('data-privacy-settings'));assert.ok(html.includes('privacy/privacy.js'));assert.ok(!html.includes('mc.yandex.ru'));

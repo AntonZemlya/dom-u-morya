@@ -431,27 +431,55 @@ function drain(PDO $db, string $dir, string $channel, callable $send, callable $
     }
 }
 
-function finish(PDO $db, string $id): void
+const LEAD_CONSENT_SECONDS = 180 * 86400;
+const LEAD_PAYLOAD_DAYS = 30;
+
+function hasTable(PDO $db, string $table): bool
 {
-    sql($db, "UPDATE lead_outbox SET finished=? WHERE id=? AND NOT EXISTS
-        (SELECT 1 FROM lead_deliveries WHERE id=? AND state <> 'SENT')", [time(), $id, $id]);
+    return (bool) sql($db, "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", [$table])->fetchColumn();
 }
 
-function maintenance(PDO $db, int $now, mixed $days): void
+/** Hold identifiers and SQL column names here come from the site's fixed maintenance rules. */
+function retentionExclusion(PDO $db, string $kind, string $column, int $now): string
 {
-    transaction($db, static function () use ($db, $now, $days) {
-        sql($db, 'DELETE FROM lead_replays WHERE expires<=?', [$now]);
-        if (is_int($days) && $days >= 1 && $days <= 365) {
-            sql($db, "UPDATE lead_outbox SET payload='' WHERE payload<>'' AND finished<=?
-                AND NOT EXISTS (SELECT 1 FROM lead_deliveries WHERE id=lead_outbox.id AND state<>'SENT')",
-                [$now - $days * 86400]);
+    return hasTable($db, 'retention_holds')
+        ? " AND NOT EXISTS (SELECT 1 FROM retention_holds h WHERE h.kind='$kind'
+             AND h.record_id=$column AND h.until_at>$now)" : '';
+}
+
+function finish(PDO $db, string $id): void
+{
+    sql($db, "UPDATE lead_outbox SET finished=? WHERE id=? AND finished IS NULL
+        AND EXISTS (SELECT 1 FROM lead_deliveries WHERE id=? AND channel='mail')
+        AND EXISTS (SELECT 1 FROM lead_deliveries WHERE id=? AND channel='telegram')
+        AND NOT EXISTS (SELECT 1 FROM lead_deliveries WHERE id=? AND state <> 'SENT')", [time(), $id, $id, $id, $id]);
+}
+
+function maintenance(PDO $db, int $now, mixed $days, bool $apply = true): array
+{
+    $clean = static function () use ($db, $now, $days, $apply) {
+        $replays = $apply ? sql($db, 'DELETE FROM lead_replays WHERE expires<=?', [$now])->rowCount()
+            : (int)sql($db, 'SELECT COUNT(*) FROM lead_replays WHERE expires<=?', [$now])->fetchColumn();
+        $result = ['lead_replays' => $replays];
+        if (!is_int($days) || $days < 1 || $days > 365) return $result;
+        $condition = "payload<>'' AND finished<=?
+            AND EXISTS (SELECT 1 FROM lead_deliveries WHERE id=lead_outbox.id AND channel='mail' AND state='SENT')
+            AND EXISTS (SELECT 1 FROM lead_deliveries WHERE id=lead_outbox.id AND channel='telegram' AND state='SENT')
+            AND NOT EXISTS (SELECT 1 FROM lead_deliveries WHERE id=lead_outbox.id AND state<>'SENT')"
+            .retentionExclusion($db, 'lead_payload', 'lead_outbox.id', $now);
+        $args = [$now - $days * 86400];
+        $result['delivered_payloads'] = $apply ? sql($db, "UPDATE lead_outbox SET payload='' WHERE $condition", $args)->rowCount()
+            : (int)sql($db, "SELECT COUNT(*) FROM lead_outbox WHERE $condition", $args)->fetchColumn();
+        if ($apply) {
             $cut = $now - max($days, 14) * 86400;
             sql($db, "DELETE FROM lead_deliveries WHERE id IN (SELECT id FROM lead_outbox WHERE payload='' AND finished<=?)
                 AND NOT EXISTS (SELECT 1 FROM lead_deliveries p WHERE p.id=lead_deliveries.id AND p.state<>'SENT')", [$cut]);
             sql($db, "DELETE FROM lead_outbox WHERE finished<=? AND payload='' AND NOT EXISTS
                 (SELECT 1 FROM lead_deliveries WHERE lead_deliveries.id=lead_outbox.id)", [$cut]);
         }
-    });
+        return $result;
+    };
+    return $apply ? transaction($db, $clean) : $clean();
 }
 
 if (realpath($_SERVER['SCRIPT_FILENAME'] ?? '') === __FILE__) {

@@ -2,7 +2,7 @@
 const DAY=86400000, tokenPattern=/^[a-f0-9]{64}$/;
 export function validRecord(raw,c,now=Date.now()){
  try{const r=JSON.parse(raw);
-  if(!r||r.schemaVersion!==c.schemaVersion||r.consentVersion!==c.analyticsConsentVersion||r.purpose!==c.purpose
+  if(!r||r.schemaVersion!==c.schemaVersion||![c.analyticsConsentVersion,c.previousAnalyticsConsentVersion].filter(Boolean).includes(r.consentVersion)||r.purpose!==c.purpose
    ||!['denied','granted','withdrawn'].includes(r.choice)||!Number.isFinite(r.time)||!Number.isFinite(r.expiry)
    ||r.time>now+300000||r.expiry<=now||r.expiry-r.time>c.preferenceTtlDays*DAY)return null;
   if(r.choice==='granted'&&(!tokenPattern.test(r.token)||!['allow','validate'].includes(r.operation)))return null;
@@ -28,10 +28,10 @@ export function createConsentController({config:c,storage,clock=Date.now,onChang
   choose(choice){if(!['denied','granted','withdrawn'].includes(choice))return false;
    // Keep an unconfirmed withdrawal capability until acknowledged; never re-enable on retry.
    if(choice==='granted'&&record?.operation==='withdraw')return false;
-   if(choice==='granted'&&this.state==='granted'){if(record.operation==='allow'){const now=clock();save({...record,time:now,expiry:now+c.preferenceTtlDays*DAY});}explicitAllow=true;onChange();return true;}
+   if(choice==='granted'&&this.state==='granted'&&record.consentVersion===c.analyticsConsentVersion)return true;
    const time=clock(),next={schemaVersion:c.schemaVersion,consentVersion:c.analyticsConsentVersion,purpose:c.purpose,choice,time,expiry:time+c.preferenceTtlDays*DAY};
    if(choice==='granted'){next.token=randomToken();next.operation='allow';next.receiptRequested=false;}
-   else if(record?.token&&(record.choice==='granted'||record.operation==='withdraw')&&(record.receiptRequested!==false||record.operation==='validate')){next.choice='withdrawn';next.token=record.token;next.operation='withdraw';if('receiptRequested' in record)next.receiptRequested=record.receiptRequested;}
+   else if(record?.token&&(record.choice==='granted'||record.operation==='withdraw')&&(record.receiptRequested!==false||record.operation==='validate')){next.choice='withdrawn';next.time=record.time;next.expiry=record.expiry;next.consentVersion=record.consentVersion;next.token=record.token;next.operation='withdraw';if('receiptRequested' in record)next.receiptRequested=record.receiptRequested;}
    explicitAllow=choice==='granted';const ok=save(next);if(!ok&&next.operation==='withdraw')record=next;onChange();return ok;
   },
   requested(token){if(this.state!=='granted'||record.token!==token)return false;
@@ -121,15 +121,15 @@ export function createAnalyticsLifecycle({config:c,host,controller,adapter,evide
     // an unapproved loopback host. Unknown production receipts still need revocation.
     if(r.receiptRequested===false||(!('receiptRequested' in r)&&['localhost','127.0.0.1','[::1]'].includes(host)&&!c.approvedProductionHosts.includes(host))){controller.withdrawn(r.token);return;}
     if(withdrawPending){await withdrawPending;return controller.record?.operation==='withdraw'?this.sync():undefined;}
-    withdrawPending=Promise.resolve().then(()=>evidence({action:'withdraw',token:r.token,purpose:c.purpose,consentVersion:c.analyticsConsentVersion}))
+    withdrawPending=Promise.resolve().then(()=>evidence({action:'withdraw',token:r.token,purpose:c.purpose,consentVersion:r.consentVersion}))
      .then(()=>controller.withdrawn(r.token)).catch(()=>{}).finally(()=>{withdrawPending=null;});return withdrawPending;
    }
    if(!eligible()){stop();return;}
-   if(wanted){if(active){const ticket=epoch;try{await evidence({action:'validate',token:r.token,purpose:c.purpose,consentVersion:c.analyticsConsentVersion});}
+   if(wanted){if(active){const ticket=epoch;try{await evidence({action:'validate',token:r.token,purpose:c.purpose,consentVersion:r.consentVersion});}
     catch{if(ticket===epoch)stop();}}return;}wanted=true;
    const ticket=++epoch,abort=new AbortController();pending=abort;
    try{
-    const payload={purpose:c.purpose,consentVersion:c.analyticsConsentVersion,action:r.operation==='allow'&&controller.mayAllow?'allow':'validate',token:r.token};
+    const payload={purpose:c.purpose,consentVersion:r.consentVersion,action:r.operation==='allow'&&controller.mayAllow?'allow':'validate',token:r.token};
     if(payload.action==='allow'){if(!controller.requested(r.token)){stop();return;}payload.clientTime=r.time;}
     const receipt=await evidence(payload,abort.signal);
     if(ticket!==epoch||abort.signal.aborted||!eligible()||!controller.confirm(r.token,receipt))return;

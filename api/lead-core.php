@@ -14,6 +14,7 @@ function protection(): array {
 }
 
 const CONSENT_VERSION = '2026-10-31';
+const CONSENT_SHA256 = 'da6f6c8f70d810d174bcd3ce473ba9051efd2e5669ce3dd5f9406219df39a959';
 const MAIL_FROM = 'sales@zhk-dom-umorya.ru';
 const MAIL_TO = 'info@anyara.ru';
 const MAIL_BCC = 'azm1982@yandex.ru';
@@ -201,6 +202,7 @@ function accept(array $v, string $key, string $ip, array $cfg, callable $mailer,
     $root = realpath(dirname(__DIR__));
     if (!is_string($secret) || strlen($secret) < 32 || !$real || is_link($dir)
         || str_starts_with($real.'/', $root.'/') || !is_writable($real) || (fileperms($real) & 0077)) reject(503, 'unavailable');
+    $receipts = outboxDatabase($cfg);
     $path = $real.'/state.json';
     if (is_link($path)) reject(503, 'unavailable');
     $existed = is_file($path);
@@ -225,6 +227,7 @@ function accept(array $v, string $key, string $ip, array $cfg, callable $mailer,
             if (function_exists('fsync') && !fsync($handle)) reject(503, 'unavailable');
         };
         $count = count($s['items']) + count($s['rates']);
+        importConsentReceipts($receipts, array_filter($s['items'], static fn($item) => $item['expires'] <= $now));
         foreach ($s['items'] as $k=>$item) if ($item['expires'] <= $now) unset($s['items'][$k]);
         foreach ($s['rates'] as $k=>$rate) if ($rate['until'] <= $now) unset($s['rates'][$k]);
         if (count($s['items']) + count($s['rates']) !== $count) $save();
@@ -250,10 +253,14 @@ function accept(array $v, string $key, string $ip, array $cfg, callable $mailer,
         }
         $id = gmdate('Ymd', $now).'-'.bin2hex(random_bytes(8));
         $s['items'][$k] = ['id'=>$id,'fingerprint'=>$fingerprint,'created'=>$now,'expires'=>$now+604800,'status'=>'pending','consentVersion'=>CONSENT_VERSION];
+        recordConsent($receipts, $id, $now, 'mail_unresolved');
         $save(); // A crash or timeout leaves pending: never silently retry an uncertain mail.
         $sent = $mailer(message($v, $id, $now));
         $s['items'][$k]['status'] = $sent === true ? 'accepted' : 'failed';
-        if ($sent === true) $s['items'][$k]['expires'] = $now + 86400;
+        if ($sent === true) {
+            $s['items'][$k]['expires'] = $now + 86400;
+            \SiteLeads\sql($receipts, "UPDATE dom_consent_receipts SET delivery='mail_delivered' WHERE id=?", [$id]);
+        }
         $save();
         if ($sent !== true) reject(502, 'mail_unavailable');
         return ['id'=>$id];
@@ -321,8 +328,36 @@ function outboxDatabase(array $cfg): \PDO {
     );
     CREATE INDEX IF NOT EXISTS dom_attempt_fingerprint ON dom_attempts(fingerprint,created);
     CREATE TABLE IF NOT EXISTS dom_rates (bucket TEXT PRIMARY KEY, hits INTEGER NOT NULL, expires INTEGER NOT NULL);
-    CREATE TABLE IF NOT EXISTS dom_migration (done INTEGER PRIMARY KEY);");
+    CREATE TABLE IF NOT EXISTS dom_migration (done INTEGER PRIMARY KEY);
+    CREATE TABLE IF NOT EXISTS dom_consent_receipts (
+        id TEXT PRIMARY KEY, accepted_at INTEGER NOT NULL, version TEXT NOT NULL, document_sha256 TEXT NOT NULL,
+        purpose TEXT NOT NULL, action TEXT NOT NULL, delivery TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS dom_consent_age ON dom_consent_receipts(accepted_at);");
     return $db;
+}
+
+function recordConsent(\PDO $db, string $id, int $at, string $delivery): void {
+    \SiteLeads\sql($db, "INSERT INTO dom_consent_receipts VALUES (?,?,?,?,'respond_to_enquiry','checkbox_and_submit',?)
+        ON CONFLICT(id) DO UPDATE SET delivery='mail_delivered'
+        WHERE excluded.delivery='mail_delivered' AND dom_consent_receipts.delivery='mail_unresolved'",
+        [$id, $at, CONSENT_VERSION, CONSENT_SHA256, $delivery]);
+}
+
+/** Recover only facts actually recorded by the old form. */
+function importConsentReceipts(\PDO $db, array $items): int {
+    $missing = 0;
+    foreach ($items as $item) {
+        if (($item['consentVersion'] ?? null) !== CONSENT_VERSION
+            || !is_int($item['created'] ?? null) || $item['created'] <= 0
+            || !preg_match('/\A[0-9]{8}-[a-f0-9]{16}\z/', $item['id'] ?? '')) {
+            ++$missing;
+            continue;
+        }
+        recordConsent($db, $item['id'], $item['created'],
+            $item['status'] === 'accepted' ? 'mail_delivered' : 'mail_unresolved');
+    }
+    return $missing;
 }
 
 /** Import the unexpired legacy HMACs and rate buckets once, during durable acceptance. */
@@ -406,6 +441,7 @@ function protectedAccept(array $server, string $raw, string $key, array $cfg, in
         $id = gmdate('Ymd', $now).'-'.bin2hex(random_bytes(8));
         \SiteLeads\sql($db, "INSERT INTO dom_attempts VALUES (?,?,?,?,?,'accepted')",
             [$keyHash,$fingerprint,$id,$now,$now+86400]);
+        recordConsent($db, $id, $now, 'queued');
         \SiteLeads\enqueue($db, message($lead, $id, $now), 'ЖК «Дом у моря»', $now);
         \SiteLeads\remember($db, $keyHash, $proof, $id, $now+86400);
         return \SiteLeads\receipt($db, $id);

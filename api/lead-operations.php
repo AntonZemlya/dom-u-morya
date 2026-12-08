@@ -7,11 +7,14 @@ use PDO;
 
 const JOURNAL_DAYS = 14;
 const JOURNAL_ROWS = 4096;
+const JOURNAL_BYTES = 4 * 1024 * 1024;
 
 function journal(string $dir): PDO
 {
     $db = privateDatabase($dir.'/lead-journal.sqlite3');
-    $db->exec('PRAGMA busy_timeout=350');
+    $db->exec('PRAGMA busy_timeout=350; PRAGMA auto_vacuum=INCREMENTAL');
+    $pageSize = (int)$db->query('PRAGMA page_size')->fetchColumn();
+    $db->exec('PRAGMA max_page_count='.intdiv(JOURNAL_BYTES, $pageSize));
     $db->exec(<<<'SQL'
 CREATE TABLE IF NOT EXISTS events (
     seq INTEGER PRIMARY KEY, ts INTEGER NOT NULL, site TEXT NOT NULL, id TEXT NOT NULL,
@@ -135,6 +138,7 @@ function worker(PDO $db, string $dir, string $site, array $cfg, callable $mail, 
     if ($mode === 'maintenance') {
         maintenance($db, $now, $cfg['delivered_days'] ?? null);
         rotate($journal, $now);
+        $journal->exec('PRAGMA incremental_vacuum(128)');
         sql($journal, 'INSERT OR REPLACE INTO health VALUES(?,?,?)', [$mode, $now, 'ok']);
         if (($cfg['delivery_enabled'] ?? false) === true) {
             $health = captcha($cfg, 'operational-invalid-token', '');

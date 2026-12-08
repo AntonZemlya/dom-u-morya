@@ -60,6 +60,14 @@ check((int)sql($db,"SELECT COUNT(*) FROM report_mail WHERE state='UNCERTAIN'")->
 $dir = sys_get_temp_dir().'/lead-report-'.bin2hex(random_bytes(6));
 mkdir($dir, 0700);
 try {
+    $persistent = SiteLeads\privateDatabase($dir.'/report-state.sqlite3');
+    reportingSchema($persistent);
+    stageReport($persistent, $active, $first, $lookup);
+    $persistent = SiteLeads\privateDatabase($dir.'/report-state.sqlite3');
+    stageReport($persistent, $active, $first+900, $lookup);
+    check((int)sql($persistent, 'SELECT periods FROM report_cursor')->fetchColumn() === 1
+        && (int)sql($persistent, 'SELECT COUNT(*) FROM report_mail')->fetchColumn() === 1, 'Cursor and staged delivery survive restart');
+    unset($persistent);
     check(siteSummary($dir, $dir.'/queue.sqlite3', $active, $first, $first) === null, 'Missing journal is unavailable');
     $journal = journal($dir);
     $journal->exec("INSERT INTO coverage VALUES ('journal', 0)");

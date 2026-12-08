@@ -98,6 +98,9 @@ try {
     rotate($journal, $now);
     check((int)sql($journal,'SELECT COUNT(*) FROM events')->fetchColumn() <= 4096, 'Bounded journal');
     check(!sql($journal, "SELECT 1 FROM events WHERE id='old'")->fetchColumn(), 'Journal deletes records older than 14 days');
+    $pageSize = (int)$journal->query('PRAGMA page_size')->fetchColumn();
+    $maximum = (int)$journal->query('PRAGMA max_page_count')->fetchColumn();
+    check($pageSize * $maximum <= SiteLeads\JOURNAL_BYTES, 'Explicit on-disk journal cap');
     echo "PASS: Telegram formatting, migration, independent delivery, retry, uncertainty, restart, incidents and retention\n";
 } finally {
     unset($journal, $db);

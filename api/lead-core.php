@@ -400,8 +400,8 @@ function protectedAccept(array $server, string $raw, string $key, array $cfg, in
             \SiteLeads\sql($db, 'INSERT INTO dom_rates VALUES (?,1,?) ON CONFLICT(bucket) DO UPDATE SET hits=hits+1',
                 [$bucket, $now + 600]);
         }
-        $code = \SiteLeads\verify($cfg['protection'], $body['captchaToken'] ?? null, parse_url(ORIGIN, PHP_URL_HOST),
-            $dir, 'dom-u-morya', $attempt, fallback: $body['captchaFallback'] ?? null);
+        $code = \SiteLeads\verify($cfg['protection'], $body, parse_url(ORIGIN, PHP_URL_HOST),
+            $dir, 'dom-u-morya', $attempt);
         if (in_array($code, ['captcha_required', 'captcha_rejected'], true)) reject(422, $code);
         $id = gmdate('Ymd', $now).'-'.bin2hex(random_bytes(8));
         \SiteLeads\sql($db, "INSERT INTO dom_attempts VALUES (?,?,?,?,?,'accepted')",

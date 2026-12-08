@@ -51,9 +51,9 @@ function siteSummary(string $dir, string $queue, int $start, int $end, int $now,
         if ($coverage === false || $start <= (int)$coverage) {
             return null;
         }
-        $counts = ['honeypot' => 0, 'captcha_rejected' => 0, 'captcha_required' => 0, 'captcha_unavailable' => 0, 'other_attempts' => 0];
+        $counts = ['honeypot' => 0, 'captcha_rejected' => 0, 'captcha_required' => 0, 'captcha_unavailable' => 0, 'captcha_legacy_unverified' => 0, 'other_attempts' => 0];
         foreach (sql($log, "SELECT code,COUNT(*) AS total FROM events WHERE ts>=? AND ts<? AND
-            ((stage='form' AND code IN ('honeypot','other_attempts')) OR (stage='captcha' AND code IN ('captcha_rejected','captcha_required','captcha_unavailable','captcha_settings_unavailable','captcha_widget_unavailable')))
+            ((stage='form' AND code IN ('honeypot','other_attempts')) OR (stage='captcha' AND code IN ('captcha_rejected','captcha_required','captcha_unavailable','captcha_settings_unavailable','captcha_widget_unavailable','captcha_legacy_unverified')))
             GROUP BY code", [$start, $end]) as $row) {
             $code = match ($row['code']) {
                 'captcha_settings_unavailable', 'captcha_widget_unavailable' => 'captcha_unavailable',
@@ -147,8 +147,9 @@ function reportDocument(int $start, int $end, int $number, bool $overdue, array 
         $c = $row['counts'];
         $blocked = $c['honeypot'] + $c['captcha_rejected'] + $c['captcha_required'] + ($c['other_attempts'] ?? 0);
         $error = $c['captcha_unavailable'] + $row['technical'];
+        $unverified = $c['captcha_legacy_unverified'] ?? 0;
         $check = implode('; ', $row['check']).'.';
-        if ($row['accepted'] === 0 && $blocked === 0 && $c['captcha_unavailable'] === 0 && ($c['other_attempts'] ?? 0) === 0) {
+        if ($row['accepted'] === 0 && $blocked === 0 && $c['captcha_unavailable'] === 0 && $unverified === 0) {
             $body[] = 'За отчётный период попыток отправки не зарегистрировано. Техническая проверка: '.$check;
         } else {
             if ($row['accepted'] > 0 && $blocked === 0 && $error === 0 && !$row['attention']) {
@@ -162,6 +163,9 @@ function reportDocument(int $start, int $end, int $number, bool $overdue, array 
             'Технические ошибки проверки SmartCaptcha: '.$c['captcha_unavailable'],
             'Прочие отклонённые попытки: '.($c['other_attempts'] ?? 0),
             'Прочие технические события: '.$row['technical']);
+        if ($unverified > 0) {
+            $body[] = 'Запросы без полей SmartCaptcha: '.$unverified;
+        }
         foreach (['mail' => 'Почта', 'telegram' => 'Telegram'] as $channel => $label) {
             $d = $row['delivery'][$channel];
             $body[] = $label.' — доставлено '.$d['delivered'].', ожидает '.$d['waiting'].', ошибка '.$d['failed'].', неопределённый результат '.$d['uncertain'].'.';

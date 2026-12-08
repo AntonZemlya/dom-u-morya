@@ -110,14 +110,16 @@ function attemptId(string $key): string
 }
 
 /** Browser fallback is an unverified signal and never overrides a submitted token. */
-function verify(array $cfg, mixed $token, string $host, string $dir, string $site, string $id, ?callable $http = null, mixed $fallback = null): string
+function verify(array $cfg, array $request, string $host, string $dir, string $site, string $id, ?callable $http = null): string
 {
-    $code = ($token === null || $token === '') ? match ($fallback) {
+    $token = $request['captchaToken'] ?? null;
+    $legacy = !array_key_exists('captchaToken', $request) && !array_key_exists('captchaFallback', $request);
+    $code = ($token === null || $token === '') ? match ($request['captchaFallback'] ?? null) {
         'settings' => 'captcha_settings_unavailable',
         'widget' => 'captcha_widget_unavailable',
         default => null,
     } : null;
-    $code ??= captcha($cfg, $token, $host, $http);
+    $code ??= $legacy ? 'captcha_legacy_unverified' : captcha($cfg, $token, $host, $http);
     logEvent($dir, $site, $id, 'captcha', $code, [], match ($code) {
         'verified', 'captcha_rejected' => true,
         'captcha_unavailable', 'captcha_settings_unavailable', 'captcha_widget_unavailable' => false,

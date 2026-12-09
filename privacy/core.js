@@ -18,28 +18,33 @@ export function deploymentBlockers(c,host){return [!c.analyticsEnabled&&'deploym
 export function createConsentController({config:c,storage,clock=Date.now,onChange=()=>{},randomToken=()=>{
  const bytes=new Uint8Array(32);crypto.getRandomValues(bytes);return Array.from(bytes,b=>b.toString(16).padStart(2,'0')).join('');
 }}){
- let record=null,storageAvailable=true,explicitAllow=false;
+ let record=null,storageAvailable=true,explicitAllowAt=null;
  const save=next=>{try{storage.setItem(c.preferenceKey,JSON.stringify(next));storageAvailable=true;record=next;return true;}
  catch{storageAvailable=false;record=null;return false;}};
- function read(){explicitAllow=false;if(record?.operation==='withdraw'&&!storageAvailable)return;try{record=validRecord(storage.getItem(c.preferenceKey),c,clock());storageAvailable=true;}catch{storageAvailable=false;record=null;}}
+ function read(){explicitAllowAt=null;if(record?.operation==='withdraw'&&!storageAvailable)return;try{record=validRecord(storage.getItem(c.preferenceKey),c,clock());storageAvailable=true;}catch{storageAvailable=false;record=null;}}
  read();return {
-  get mayAllow(){return explicitAllow;},get state(){return validRecord(JSON.stringify(record),c,clock())?.choice||'unknown';},get record(){return record;},get storageAvailable(){return storageAvailable;},
+  takeAllowTime(){const at=explicitAllowAt;explicitAllowAt=null;return at;},
+  get state(){return validRecord(JSON.stringify(record),c,clock())?.choice||'unknown';},get record(){return record;},get storageAvailable(){return storageAvailable;},
   refresh(){read();onChange();},
   choose(choice){if(!['denied','granted','withdrawn'].includes(choice))return false;
    // Keep an unconfirmed withdrawal capability until acknowledged; never re-enable on retry.
    if(choice==='granted'&&record?.operation==='withdraw')return false;
-   if(choice==='granted'&&this.state==='granted'&&record.consentVersion===c.analyticsConsentVersion)return true;
+   if(choice==='granted'&&this.state==='granted'&&record.consentVersion===c.analyticsConsentVersion){
+    // A pending receipt may already exist after a lost response. Retry the same token.
+    if(record.operation==='allow'){explicitAllowAt=clock();onChange();}
+    return true;
+   }
    const time=clock(),next={schemaVersion:c.schemaVersion,consentVersion:c.analyticsConsentVersion,purpose:c.purpose,choice,time,expiry:time+c.preferenceTtlDays*DAY};
    if(choice==='granted'){next.token=randomToken();next.operation='allow';next.receiptRequested=false;}
    else if(record?.token&&(record.choice==='granted'||record.operation==='withdraw')&&(record.receiptRequested!==false||record.operation==='validate')){next.choice='withdrawn';next.time=record.time;next.expiry=record.expiry;next.consentVersion=record.consentVersion;next.token=record.token;next.operation='withdraw';if('receiptRequested' in record)next.receiptRequested=record.receiptRequested;}
-   explicitAllow=choice==='granted';const ok=save(next);if(!ok&&next.operation==='withdraw')record=next;onChange();return ok;
+   explicitAllowAt=choice==='granted'?time:null;const ok=save(next);if(!ok&&next.operation==='withdraw')record=next;onChange();return ok;
   },
   requested(token){if(this.state!=='granted'||record.token!==token)return false;
    // Persist BEFORE sending allow: even an aborted/lost response may have issued a receipt.
    return save({...record,receiptRequested:true});},
   confirm(token,r){if(this.state!=='granted'||record.token!==token)return false;
    // The server owns the original date and expiry; validation never extends them.
-   explicitAllow=false;return save({...record,operation:'validate',receiptRequested:true,time:r.receivedAt,expiry:r.expiresAt});},
+   explicitAllowAt=null;return save({...record,operation:'validate',receiptRequested:true,time:r.receivedAt,expiry:r.expiresAt});},
   withdrawn(token){if(record?.token!==token||record.operation!=='withdraw')return;const {token:_,operation:__,...next}=record;save(next);}
  };
 }
@@ -110,9 +115,9 @@ export function safePage(location,origin,context){
 }
 
 export function createAnalyticsLifecycle({config:c,host,controller,adapter,evidence,page}){
- let epoch=0,pending=null,active=false,wanted=false,withdrawPending=null;
+ let epoch=0,pending=null,active=false,wanted=false,allowing=false,withdrawPending=null;
  const eligible=()=>controller.state==='granted'&&deploymentBlockers(c,host).length===0&&page()!==null;
- function stop(){++epoch;pending?.abort();pending=null;wanted=false;adapter.stop();active=false;}
+ function stop(){++epoch;pending?.abort();pending=null;wanted=false;allowing=false;adapter.stop();active=false;}
  return {async sync(){
    const r=controller.record;
    if(r?.operation==='withdraw'){
@@ -124,13 +129,16 @@ export function createAnalyticsLifecycle({config:c,host,controller,adapter,evide
     withdrawPending=Promise.resolve().then(()=>evidence({action:'withdraw',token:r.token,purpose:c.purpose,consentVersion:r.consentVersion}))
      .then(()=>controller.withdrawn(r.token)).catch(()=>{}).finally(()=>{withdrawPending=null;});return withdrawPending;
    }
+   const allowAt=r?.operation==='allow'?controller.takeAllowTime():null;
    if(!eligible()){stop();return;}
+   // An explicit grant can supersede an in-flight validation of this pending token.
+   if(wanted&&allowAt!==null&&!allowing)stop();
    if(wanted){if(active){const ticket=epoch;try{await evidence({action:'validate',token:r.token,purpose:c.purpose,consentVersion:r.consentVersion});}
     catch{if(ticket===epoch)stop();}}return;}wanted=true;
-   const ticket=++epoch,abort=new AbortController();pending=abort;
+   const ticket=++epoch,abort=new AbortController();pending=abort;allowing=allowAt!==null;
    try{
-    const payload={purpose:c.purpose,consentVersion:r.consentVersion,action:r.operation==='allow'&&controller.mayAllow?'allow':'validate',token:r.token};
-    if(payload.action==='allow'){if(!controller.requested(r.token)){stop();return;}payload.clientTime=r.time;}
+    const payload={purpose:c.purpose,consentVersion:r.consentVersion,action:allowing?'allow':'validate',token:r.token};
+    if(payload.action==='allow'){if(!controller.requested(r.token)){stop();return;}payload.clientTime=allowAt;}
     const receipt=await evidence(payload,abort.signal);
     if(ticket!==epoch||abort.signal.aborted||!eligible()||!controller.confirm(r.token,receipt))return;
     await adapter.start(abort.signal);

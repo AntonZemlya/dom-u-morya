@@ -17,6 +17,10 @@ try{
  check((fileperms($dir.'/metrica-consent.sqlite3')&0077)===0,'Owner only');
  check($r['documentSha256']===hash_file('sha256',__DIR__.'/../ops/analytics/consent-analytics-2026-12-09-v3.txt'),'Immutable text SHA');
  check($r===analytics_store($dir,$payload,$now+1),'Idempotent double allow');
+ $retryAt=$now+600000;
+ reject(fn()=>analytics_store($dir,$payload,$retryAt),'Stale client timestamp is rejected');
+ check($r===analytics_store($dir,array_replace($payload,['clientTime'=>$retryAt]),$retryAt),
+     'Explicit retry of a lost response keeps the original server receipt and expiry');
  $validate=$payload;unset($validate['clientTime']);$validate['action']='validate';
  foreach([25,48,179*24] as $hour){$v=analytics_store($dir,$validate,$now+$hour*3600000);check($v['receivedAt']===$now&&$v['expiresAt']===$now+ANALYTICS_TTL,'25/48h original date');}
  check($db->querySingle('SELECT COUNT(*) FROM analytics_receipts')===1,'No duplicate validates');

@@ -37,18 +37,62 @@ test('unissued local choices can be withdrawn/re-granted; only legacy unapproved
  const broken=memory(),b=createConsentController({config:c,storage:broken});b.choose('granted');broken.setItem=()=>{throw Error('full');};
  await lifecycle(c,'test.invalid',b).sync();assert.equal(requests,3);assert.equal(b.state,'unknown');
 });
-test('allow once then validate at 25h/48h without changing original time; expiry stops',async()=>{
+test('allow once then validate at 25h/48h/179d without changing original time; expiry stops',async()=>{
  const f=setup(),calls=[],adapter={start:async()=>calls.push('start'),pageview:()=>calls.push('hit'),event:n=>calls.push(n),stop:()=>{}};
  const requests=[],evidence=async p=>{requests.push(p);return receipt(p,f.now);};
  const life=()=>createAnalyticsLifecycle({config:c,host:'test.invalid',controller:f.controller,adapter,evidence,page:()=>({})});
  f.controller.choose('granted');const l=life();assert.equal(l.emit('phone_click'),false);await l.sync();await l.sync();assert.deepEqual(calls,['start','hit']);
- for(const hours of [25,48]){f.setTime(f.now+hours*3600000);const next=life();await next.sync();assert.equal(requests.at(-1).action,'validate');assert.ok(!('clientTime' in requests.at(-1)));assert.equal(f.controller.record.time,f.now);}
+ for(const hours of [25,48,179*24]){
+  f.setTime(f.now+hours*3600000);f.controller.refresh();const next=life();await next.sync();
+  const confirmed=f.controller.record;assert.equal(requests.at(-1).action,'validate');assert.ok(!('clientTime' in requests.at(-1)));
+  assert.equal(confirmed.time,f.now);assert.equal(confirmed.expiry,f.now+180*DAY);
+  f.controller.choose('granted');await next.sync();assert.deepEqual(f.controller.record,confirmed);
+ }
+ assert.equal(requests.filter(p=>p.action==='allow').length,1);
  f.setTime(f.now+180*DAY);assert.equal(l.emit('phone_click'),false);await l.sync();assert.equal(l.active,false);
 });
 test('preview host blocked and arbitrary local granted never start; no replay of denied goals',async()=>{
  assert.equal(prod.analyticsEnabled,true);assert.equal(prod.operatorPolicyApproved,true);assert.equal(prod.vendorPayloadReviewApproved,true);assert.equal(prod.metricaCounterId,113992596);assert.deepEqual(deploymentBlockers(prod,'zhk-dom-umorya.ru'),[]);assert.ok(deploymentBlockers(prod,'127.0.0.1').includes('host_unapproved'));
  for(const config of [prod,c]){const f=setup();let starts=0;f.controller.choose('granted');const l=createAnalyticsLifecycle({config,host:'test.invalid',controller:f.controller,
  adapter:{start:async()=>starts++,stop(){},event(){},pageview(){}},evidence:async()=>{throw Error('invalid token');},page:()=>({})});await l.sync();assert.equal(starts,0);assert.equal(l.emit('phone_click'),false);}
+});
+test('an explicit retry supersedes a pending validation with the same token and a fresh client time',async()=>{
+ const storage=memory(),token='1'.padStart(64,'0'),requests=[];
+ let now=Date.now(),holdValidation=false,rejectValidation,validateSignal,committedAt,changes=0,generated=0;
+ const evidence=async (p,signal)=>{
+  requests.push(p);
+  assert.equal(p.token,token);
+  if(p.action==='validate'){
+   if(!holdValidation)throw Error('receipt unavailable');
+   validateSignal=signal;return new Promise((_,reject)=>{rejectValidation=()=>reject(Error('late validation failure'));});
+  }
+  assert.equal(p.clientTime,now);
+  if(requests.length===1)throw Error('first allow failed before write');
+  committedAt=now;return receipt(p,committedAt);
+ };
+ function newTab(){
+  const controller=createConsentController({config:c,storage,clock:()=>now,randomToken:()=>(++generated).toString(16).padStart(64,'0'),onChange:()=>changes++});
+  const lifecycle=createAnalyticsLifecycle({config:c,host:'test.invalid',controller,evidence,page:()=>({}),
+   adapter:{start:async()=>{},stop(){},pageview(){},event(){}}});
+  return {controller,lifecycle};
+ }
+ let {controller,lifecycle}=newTab();
+ controller.choose('granted');await lifecycle.sync();assert.equal(lifecycle.active,false);
+ now+=600000;
+ ({controller,lifecycle}=newTab());
+ await lifecycle.sync();controller.refresh();await lifecycle.sync();
+ assert.deepEqual(requests.map(p=>p.action),['allow','validate','validate']);
+ assert.equal(lifecycle.active,false);
+ holdValidation=true;const stale=lifecycle.sync();
+ const before=changes;
+ assert.equal(controller.choose('granted'),true);assert.equal(changes,before+1);
+ await lifecycle.sync();assert.equal(validateSignal.aborted,true);
+ rejectValidation();await stale;
+ assert.equal(lifecycle.active,true);
+ assert.equal(generated,1);
+ assert.equal(controller.record.time,committedAt);
+ assert.equal(controller.record.expiry,committedAt+180*DAY);
+ assert.deepEqual(requests.map(p=>p.action),['allow','validate','validate','validate','allow']);
 });
 test('late receipt or vendor fetch, cross-tab withdrawal and retry never resurrect analytics',async()=>{
  for(const slow of ['receipt','tag']){const f=setup();let finish,starts=0,hits=0;const requests=[];

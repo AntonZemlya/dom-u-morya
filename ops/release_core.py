@@ -42,8 +42,8 @@ PUBLISHER_RUNTIME_BASELINE = {
 PUBLISHER_RUNTIME_LEGAL = {'privacy.html', 'consent-personal-data.html', 'consent-analytics.html'}
 # Consent release changes only the guarded lead application. The archive is
 # separately pinned and the two planned legal revisions require their old bytes.
-PUBLISHER_CONSENT_COMMIT = '891241b6c3d7a545de8f13a5eba3dd466ab31378'
-PUBLISHER_CONSENT_PACKAGE = 'd8ffb2f11e0c84955c53e032123155373c94b784c058ebb583a0c08edc1b7d2f'
+PUBLISHER_CONSENT_COMMIT = 'cab942f4c0c2fafdb173ae11be4778cffbf5b532'
+PUBLISHER_CONSENT_PACKAGE = 'fa29097ebe353888533e921197d53038d4254f222c8a4ac0a4dd5259b42b9715'
 PUBLISHER_CONSENT_BASELINE = {
     'api/lead-core.php': 'e3db1dd6b48499d4adaad933ce6d8374721ad13d83b5a619867c3dc96a06d81c',
 }

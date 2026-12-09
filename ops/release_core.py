@@ -40,6 +40,17 @@ PUBLISHER_RUNTIME_BASELINE = {
     'script.js': '995baf1bc690f855a48fbe617b2d65920f3a7791dc09da196bf23da6c492eb36',
 }
 PUBLISHER_RUNTIME_LEGAL = {'privacy.html', 'consent-personal-data.html', 'consent-analytics.html'}
+# Consent release changes only the guarded lead application. The archive is
+# separately pinned and the two planned legal revisions require their old bytes.
+PUBLISHER_CONSENT_COMMIT = 'cab942f4c0c2fafdb173ae11be4778cffbf5b532'
+PUBLISHER_CONSENT_PACKAGE = 'fa29097ebe353888533e921197d53038d4254f222c8a4ac0a4dd5259b42b9715'
+PUBLISHER_CONSENT_BASELINE = {
+    'api/lead-core.php': 'e3db1dd6b48499d4adaad933ce6d8374721ad13d83b5a619867c3dc96a06d81c',
+}
+PUBLISHER_CONSENT_DOCUMENTS = {
+    'privacy.html': '45e2b77b7a8317fe5aa5495c36dc49dd43992b5ce0795c5712ac081dd0c38119',
+    'consent-analytics.html': '6954f43e0bc2b516522f848f5f330417619427683f7e42713d77f1655fdac94a',
+}
 RUN_FILES = {'receipt.json','package.tar.gz','manifest.json','plan.json','backup.tar.gz','backup.json'}
 BACKED_UP_PHASES = {'backed_up','publishing','awaiting_http_verify','verified',
                     'needs_rollback','rolling_back','rolled_back','recovery_required'}
@@ -52,6 +63,15 @@ UI_PATH = re.compile(
     r'assets/(?:[a-zA-Z0-9_-]+/)*[a-zA-Z0-9_-]+\.(?:avif|css|gif|ico|jpe?g|png|svg|ttf|webp|woff2)'
     r'|favicon(?:-[0-9]+x[0-9]+)?\.(?:ico|png)|apple-touch-icon\.png'
 )
+
+
+def reviewed_publisher_scope(commit, package_sha):
+    pair = (commit, package_sha)
+    if pair == (PUBLISHER_RUNTIME_COMMIT, PUBLISHER_RUNTIME_PACKAGE):
+        return PUBLISHER_RUNTIME_BASELINE, {}
+    if pair == (PUBLISHER_CONSENT_COMMIT, PUBLISHER_CONSENT_PACKAGE):
+        return PUBLISHER_CONSENT_BASELINE, PUBLISHER_CONSENT_DOCUMENTS
+    raise RuntimeError('Publisher runtime migration requires the exact reviewed commit and archive')
 
 
 def ui_path(name):
@@ -431,7 +451,7 @@ class Manager:
                'Publisher catalog snapshot mismatch: STOP')
         return dict(active_sha256=sha256, state_sha256=sha(raw))
 
-    def guard_catalog_target(self, target, current, *, publisher_runtime=False):
+    def guard_catalog_target(self, target, current, *, runtime_changes=()):
         if not self.active_catalog():
             return
         ensure(CATALOG_PUBLIC_FILES <= set(target), 'Active catalog requires all catalog routes')
@@ -444,7 +464,7 @@ class Manager:
         except (ValueError, AttributeError):
             raise RuntimeError('Unrecognized catalog state: STOP')
         if publisher_owned:
-            unchanged = CATALOG_RUNTIME_FILES - (set(PUBLISHER_RUNTIME_BASELINE) if publisher_runtime else set())
+            unchanged = CATALOG_RUNTIME_FILES - set(runtime_changes)
             ensure(all(name in current and target.get(name) == current[name]['sha256'] for name in unchanged),
                    'Publisher catalog runtime requires a separate reviewed migration')
 
@@ -455,19 +475,21 @@ class Manager:
         current = snapshot['public']
         target = {n:manifest['files'].get('public/'+n) for n in manifest['public_allowlist']}
         catalog = None
+        runtime_changes = {}
         if publisher_runtime:
-            ensure(manifest['commit'] == PUBLISHER_RUNTIME_COMMIT and package_sha == PUBLISHER_RUNTIME_PACKAGE,
-                   'Publisher runtime migration requires the exact reviewed commit and archive')
+            runtime_changes, documents = reviewed_publisher_scope(manifest['commit'], package_sha)
             ensure(target_policy == current['.htaccess']['sha256'] == CATALOG_HTACCESS_SHA256,
                    'Publisher runtime migration requires the existing catalog policy')
             ensure(all(current.get(n, {}).get('sha256') == old and target.get(n) not in (None, old)
-                       for n, old in PUBLISHER_RUNTIME_BASELINE.items()), 'Publisher runtime baseline changed: STOP')
-            ensure(all(n in current and target.get(n) == current[n]['sha256'] for n in PUBLISHER_RUNTIME_LEGAL),
+                       for n, old in runtime_changes.items()), 'Publisher runtime baseline changed: STOP')
+            ensure(all(n in current and target.get(n) == current[n]['sha256'] for n in PUBLISHER_RUNTIME_LEGAL - set(documents)),
                    'Publisher runtime migration must preserve the legal documents')
+            ensure(all(current.get(n, {}).get('sha256') == old and target.get(n) not in (None, old)
+                       for n, old in documents.items()), 'Consent document baseline changed: STOP')
             catalog = self.publisher_runtime_state()
         if self.active_catalog():
             ensure(target_policy == CATALOG_HTACCESS_SHA256, 'Active catalog requires all catalog routes')
-            self.guard_catalog_target(target, current, publisher_runtime=publisher_runtime)
+            self.guard_catalog_target(target, current, runtime_changes=runtime_changes)
         # SMTP upgrades require a separate config migration; ordinary releases preserve config.
         ensure(snapshot['public']['api/smtp-manifest.php']['sha256'] == manifest['files']['public/api/smtp-manifest.php'], 'SMTP runtime migration requires separate reviewed scope')
         ensure(all(snapshot['runtime'][n]['sha256'] == manifest['files']['private/smtp-runtime/'+identity+'/'+n] for n in RUNTIME_FILES), 'Installed runtime differs from package')
@@ -841,13 +863,13 @@ class Manager:
         snapshot = self.snapshot(base['snapshot']['runtime_identity'])
         target = {n:v['sha256'] for n,v in base['snapshot']['public'].items()}
         publisher_runtime = 'publisher_runtime_migration' in base
-        self.guard_catalog_target(target, snapshot['public'], publisher_runtime=publisher_runtime)
+        runtime_changes, documents = reviewed_publisher_scope(base['commit'], r['package_sha256']) if publisher_runtime else ({}, {})
+        self.guard_catalog_target(target, snapshot['public'], runtime_changes=runtime_changes)
         plan=dict(schema='dom-plan/v1',action='rollback',domain=DOMAIN,release_id=release_id,package_sha256=r['package_sha256'],
                   receipt_sha256=digest(r),snapshot=snapshot,policy_sha256=digest(self.policy))
         if publisher_runtime:
             self.verify_record(run)
-            ensure(base['commit'] == PUBLISHER_RUNTIME_COMMIT and r['package_sha256'] == PUBLISHER_RUNTIME_PACKAGE
-                   and all(target.get(n) == old for n, old in PUBLISHER_RUNTIME_BASELINE.items()),
+            ensure(all(target.get(n) == old for n, old in {**runtime_changes, **documents}.items()),
                    'Publisher runtime rollback requires the exact reviewed migration')
             # Plan against the live publisher state, which may have advanced since the release.
             plan['publisher_runtime_migration'] = self.publisher_runtime_state()

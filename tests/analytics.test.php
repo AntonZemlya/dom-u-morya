@@ -15,10 +15,14 @@ try{
  $r=analytics_store($dir,$payload,$now);$db=analytics_db($dir);
  check($db->querySingle('SELECT COUNT(*) FROM analytics_receipts')===1,'Single grant');
  check((fileperms($dir.'/metrica-consent.sqlite3')&0077)===0,'Owner only');
- check($r['documentSha256']===hash_file('sha256',__DIR__.'/../ops/analytics/consent-analytics-2026-11-03-v2.txt'),'Immutable text SHA');
+ check($r['documentSha256']===hash_file('sha256',__DIR__.'/../ops/analytics/consent-analytics-2026-12-09-v3.txt'),'Immutable text SHA');
  check($r===analytics_store($dir,$payload,$now+1),'Idempotent double allow');
+ $retryAt=$now+600000;
+ reject(fn()=>analytics_store($dir,$payload,$retryAt),'Stale client timestamp is rejected');
+ check($r===analytics_store($dir,array_replace($payload,['clientTime'=>$retryAt]),$retryAt),
+     'Explicit retry of a lost response keeps the original server receipt and expiry');
  $validate=$payload;unset($validate['clientTime']);$validate['action']='validate';
- foreach([25,48] as $hour){$v=analytics_store($dir,$validate,$now+$hour*3600000);check($v['receivedAt']===$now&&$v['expiresAt']===$now+ANALYTICS_TTL,'25/48h original date');}
+ foreach([25,48,179*24] as $hour){$v=analytics_store($dir,$validate,$now+$hour*3600000);check($v['receivedAt']===$now&&$v['expiresAt']===$now+ANALYTICS_TTL,'25/48h original date');}
  check($db->querySingle('SELECT COUNT(*) FROM analytics_receipts')===1,'No duplicate validates');
  reject(fn()=>analytics_store($dir,$validate,$now+ANALYTICS_TTL),'Exact expiry');
  reject(fn()=>analytics_store($dir,$validate+['expiresAt'=>$now+999999999999],$now),'Client cannot extend');
@@ -42,6 +46,20 @@ try{
  $link=$base.'/link';symlink($dir,$link);reject(fn()=>analytics_db($link),'Symlink directory');
  $other=$base.'/other';mkdir($other,0700);symlink($dir.'/metrica-consent.sqlite3',$other.'/metrica-consent.sqlite3');reject(fn()=>analytics_db($other),'Symlink database');
  chmod($dir,0755);clearstatcache();reject(fn()=>analytics_db($dir),'Unsafe dir');chmod($dir,0700);clearstatcache();
+ // A confirmed v2 receipt keeps its original dates and archived hash; v2 cannot grant anew.
+ $oldDir=$base.'/edition';mkdir($oldDir,0700);
+ $prior=analytics_store($oldDir,$payload,$now);
+ $d=analytics_db($oldDir);
+ analytics_statement($d,'UPDATE analytics_receipts SET consent_version=:version, document_sha256=:doc, purge_at_ms=:purge',
+     ['version'=>ANALYTICS_PREVIOUS_VERSION,'doc'=>ANALYTICS_PREVIOUS_SHA,'purge'=>$prior['expiresAt']+30*86400000]);
+ $d->close();
+ $oldValidate=array_replace($validate,['consentVersion'=>ANALYTICS_PREVIOUS_VERSION]);
+ $carried=analytics_store($oldDir,$oldValidate,$now+179*86400000);
+ check($carried['receivedAt']===$now&&$carried['expiresAt']===$prior['expiresAt']
+     &&$carried['documentSha256']===ANALYTICS_PREVIOUS_SHA,'v2 receipt keeps original dates and document');
+ reject(fn()=>analytics_store($oldDir,array_replace($payload,['consentVersion'=>ANALYTICS_PREVIOUS_VERSION]),$now),'v2 tab cannot grant v3');
+ analytics_store($oldDir,array_replace($oldValidate,['action'=>'withdraw']),$now+1);
+ reject(fn()=>analytics_store($oldDir,$oldValidate,$now+2),'v2 tab can withdraw after upgrade');
  // Concurrent duplicate grants share one committed row and original receipt.
  $parallel=$base.'/parallel';mkdir($parallel,0700);$workers=[];
  for($i=0;$i<2;$i++){$pipes=[];$process=proc_open([PHP_BINARY,'-n',__FILE__,'--worker',$parallel,json_encode($payload),(string)$now],[0=>['pipe','r'],1=>['pipe','w'],2=>['pipe','w']],$pipes);fclose($pipes[0]);$workers[]=[$process,$pipes];}
@@ -52,10 +70,10 @@ try{
  copy(__DIR__.'/../ops/analytics/expire.php',$runtime.'/expire.php');
  foreach(['analytics-core.php','analytics-document.php'] as $file)copy(__DIR__.'/../api/'.$file,$runtime.'/api/'.$file);
  analytics_store($runtime.'/state',$payload,$now);$d=analytics_db($runtime.'/state');
- $d->exec('UPDATE analytics_receipts SET purge_at_ms=1');$d->close();
+ $d->close();
  $new=array_replace($payload,['token'=>str_repeat('e',64)]);analytics_store($runtime.'/state',$new,$now);
- // Insert one expired fixture after the write cleanup; the CLI must actually delete it.
- $d=analytics_db($runtime.'/state');$d->exec("INSERT INTO analytics_receipts SELECT 'expired','expired',0,0,0,consent_version,document_sha256,purpose,NULL,1 FROM analytics_receipts LIMIT 1");$d->close();
+ // Existing extended evidence is capped against the original expiry.
+ $d=analytics_db($runtime.'/state');$d->exec("UPDATE analytics_receipts SET created_at_ms=0,expires_at_ms=1 WHERE token_hash='".hash('sha256',$payload['token'])."'");$d->close();
  exec(escapeshellarg(PHP_BINARY).' -n '.escapeshellarg($runtime.'/expire.php').' --expire',$output,$code);check($code===0,'CLI exit');
  $d=analytics_db($runtime.'/state');check($d->querySingle('SELECT COUNT(*) FROM analytics_receipts')===1,'CLI expires only old');$d->close();
  echo "PASS PHP SQLite $n assertions (25h/48h/expiry, idempotency, withdrawal races, private storage, busy/corrupt, real CLI)\n";

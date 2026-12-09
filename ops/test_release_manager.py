@@ -695,6 +695,26 @@ class Lifecycle(unittest.TestCase):
         self.assertEqual(self.m.snapshot(self.identity), self.baseline)
         self.assertEqual((self.private/'state/state.json').read_bytes(), b'new lead after migration')
 
+    def test_reviewed_consent_migration_locks_only_lead_core_and_exact_documents(self):
+        self.publisher_migration()
+        public = {name: (self.doc/name).read_bytes() for name in c.CATALOG_RUNTIME_FILES | c.PUBLISHER_RUNTIME_LEGAL}
+        public['.htaccess'] = self.catalog_guard
+        chosen = {'privacy.html', 'consent-analytics.html'}
+        documents = {n: c.sha(public[n]) for n in chosen}
+        runtime = {'api/lead-core.php': c.sha(public['api/lead-core.php'])}
+        candidate = {**public, 'api/lead-core.php': b'with consent receipt', **{n: b'new '+n.encode() for n in chosen}}
+        raw, manifest = self.package(extra=candidate)
+        with patch.multiple(c, PUBLISHER_CONSENT_COMMIT=manifest['commit'], PUBLISHER_CONSENT_PACKAGE=c.sha(raw),
+                            PUBLISHER_CONSENT_BASELINE=runtime, PUBLISHER_CONSENT_DOCUMENTS=documents):
+            review = self.m.plan('publisher-consent', manifest, c.sha(raw), len(raw), publisher_runtime=True)
+            self.m.apply(raw, review['plan'], review['go'])
+            self.advance_pub(7)
+            latest = self.catalog_bytes()
+            rollback = self.m.rollback_plan('publisher-consent')
+            self.m.rollback(rollback['plan'], rollback['go'])
+            self.assertEqual(self.catalog_bytes(), latest)
+            self.assertEqual((self.doc/'privacy.html').read_bytes(), public['privacy.html'])
+
     def test_reviewed_publisher_rejects_mismatches_and_concurrent_publication(self):
         raw, manifest = self.publisher_migration()
         plan = self.m.plan('reviewed', manifest, c.sha(raw), len(raw), publisher_runtime=True)

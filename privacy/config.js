@@ -1,6 +1,6 @@
 // METRICA-001: one approved production release; localhost/staging blocked by exact host gate and server receipt.
 export const privacyConfig=Object.freeze({
- schemaVersion:1, analyticsConsentVersion:'analytics-2026-11-03-v2',
+ schemaVersion:1, analyticsConsentVersion:'analytics-2026-12-09-v3', previousAnalyticsConsentVersion:'analytics-2026-11-03-v2',
  purpose:'site_usage_analytics', preferenceKey:'domUMorya_analyticsConsent_v1', preferenceTtlDays:180,
  analyticsEnabled:true, approvedProductionHosts:['zhk-dom-umorya.ru'], metricaCounterId:113992596,
  operatorPolicyApproved:true, consentEvidenceMode:'server-receipt', receiptEndpoint:'/api/analytics-consent.php',

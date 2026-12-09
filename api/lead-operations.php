@@ -132,8 +132,12 @@ function worker(PDO $db, string $dir, string $site, array $cfg, callable $mail, 
 {
     schema($db);
     $mode = $args[1] ?? '';
-    $journal = journal($dir);
     $now = time();
+    if ($mode === 'retention' && array_slice($args, 2) === ['--apply']) {
+        echo json_encode(maintenance($db, $now, LEAD_PAYLOAD_DAYS), JSON_THROW_ON_ERROR)."\n";
+        return 0;
+    }
+    $journal = journal($dir);
     if ($mode === 'status') {
         $relay = null;
         if (telegramMode($cfg) === 'vps' && sql($db, "SELECT 1 FROM sqlite_master WHERE type='table' AND name='lead_relay_state'")->fetchColumn()) {
@@ -170,7 +174,7 @@ function worker(PDO $db, string $dir, string $site, array $cfg, callable $mail, 
     }
     if ($mode === 'maintenance') {
         relayMaintenance($db, $dir, $site, $cfg, $now);
-        maintenance($db, $now, $cfg['delivered_days'] ?? null);
+        maintenance($db, $now, null);
         rotate($journal, $now);
         $journal->exec('PRAGMA incremental_vacuum(128)');
         sql($journal, 'INSERT OR REPLACE INTO health VALUES(?,?,?)', [$mode, $now, 'ok']);
@@ -181,7 +185,7 @@ function worker(PDO $db, string $dir, string $site, array $cfg, callable $mail, 
         return 0;
     }
     if (!in_array($mode, ['mail', 'telegram'], true)) {
-        fwrite(STDERR, "Usage: mail | telegram | maintenance | status | relay-disarm | inspect ID | resolve ID CHANNEL PART sent|retry [MESSAGE_ID]\n");
+        fwrite(STDERR, "Usage: mail | telegram | maintenance | retention --apply | status | relay-disarm | inspect ID | resolve ID CHANNEL PART sent|retry [MESSAGE_ID]\n");
         return 2;
     }
     if (($cfg['delivery_enabled'] ?? false) !== true) {

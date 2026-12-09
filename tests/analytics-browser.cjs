@@ -30,7 +30,7 @@ async function freePort(){return new Promise(r=>{const s=net.createServer();s.li
   browser=await chromium.launch();
   async function fixture({width=390,real=false,enabled=true,race=null,noJS=false,site=origin,approved=true,allowGate}={}){
    const context=await browser.newContext({viewport:{width,height:900},javaScriptEnabled:!noJS,serviceWorkers:'block'});
-   const requests=[],operations=[],errors=[],controls={leadStatus:202,leadBody:{ok:true,id:'20261102-1234567890abcdef'},failWithdraw:false,apiStatus:[]};let releaseTag,tagStarted;
+   const requests=[],operations=[],errors=[],controls={leadStatus:202,leadBody:{ok:true,id:'20261102-1234567890abcdef'},failWithdraw:false,allowFailure:null,apiStatus:[],receipts:[]};let releaseTag,tagStarted;
    const tagReady=new Promise(r=>tagStarted=r);
    await context.addInitScript(()=>{window.__calls=[];window.__snapshots=[];window.__capture=()=>{
     window.__snapshots.push({url:location.href,referrer:document.referrer});
@@ -43,8 +43,16 @@ async function freePort(){return new Promise(r=>{const s=net.createServer();s.li
       const body=req.postDataJSON();operations.push(body.action);
       if(body.action==='allow'&&allowGate)await allowGate;
       if(body.action==='withdraw'&&controls.failWithdraw)return route.fulfill({status:503,body:'{}',contentType:'application/json'});
-      const response=await relay(req.postData());
-      controls.apiStatus.push(response.status);return route.fulfill({status:response.status,body:await response.text(),contentType:'application/json'}).catch(()=>{});
+      const failure=body.action==='allow'&&controls.allowFailure;
+      if(failure){
+       controls.allowFailure=null;
+       if(failure==='before-write')return route.fulfill({status:503,body:'{}',contentType:'application/json'});
+      }
+      const response=await relay(req.postData()),text=await response.text();
+      controls.apiStatus.push(response.status);
+      if(response.status===200&&body.action!=='withdraw')controls.receipts.push(JSON.parse(text));
+      if(failure==='after-write')return route.abort('failed');
+      return route.fulfill({status:response.status,body:text,contentType:'application/json'}).catch(()=>{});
      }
      if(u.pathname==='/api/form-status.php')return route.fulfill({contentType:'application/json',body:JSON.stringify({enabled:true,ready:true,consentVersion:'2026-10-31'})});
      if(u.pathname==='/api/lead.php')return route.fulfill({status:controls.leadStatus,contentType:'application/json',body:JSON.stringify(controls.leadBody)});
@@ -127,6 +135,57 @@ async function freePort(){return new Promise(r=>{const s=net.createServer();s.li
   summaries.push({scenario:'preview OFF allow/withdraw/re-grant/reload + legacy pending recovery on all four documents',status:'PASS',serverRequests:0});console.log('PASS preview OFF re-grant and document links');await off.context.close();
   for(const target of [origin+'/?phone=70000000000',origin+'/?utm_campaign=private_name',origin+'/#PRIVATE_TOKEN']){
    const f=await fixture();await f.p.goto(target);await f.p.locator('#cookie-accept').click();await f.p.waitForTimeout(70);assert.equal(f.requests.length,0);assert.equal(f.operations.length,0);await f.context.close();
+  }
+  for(const failure of ['before-write','after-write']){
+   const f=await fixture(),{p}=f;
+   const record=()=>p.evaluate(()=>JSON.parse(localStorage.getItem('domUMorya_analyticsConsent_v1')));
+   const status=p.locator('[data-privacy-status]');
+   const settings=p.locator('[data-privacy-settings]').first();
+   try{
+    f.controls.allowFailure=failure;
+    await p.goto(origin+'/');await p.locator('#cookie-accept').click();
+    await p.waitForFunction(()=>document.querySelector('[data-privacy-status]').textContent.includes('недоступна'));
+    assert.equal(f.requests.length,0);
+    const pending=await record(),original=f.controls.receipts[0];
+    assert.equal(pending.operation,'allow');assert.equal(pending.receiptRequested,true);
+
+    if(failure==='before-write'){
+     await p.reload();
+     await p.waitForFunction(()=>document.querySelector('[data-privacy-status]').textContent.includes('недоступна'));
+     assert.equal(f.operations[0],'allow');
+     assert.ok(f.operations.length>1&&f.operations.slice(1).every(action=>action==='validate'));
+     assert.equal(f.requests.length,0);
+     await settings.click();
+     assert.equal(await p.locator('#privacy-analytics').isChecked(),true);
+     await p.locator('[data-privacy-save]').click();
+     await p.waitForFunction(()=>window.__calls.some(a=>a[1]==='hit'));
+     assert.deepEqual(f.operations.filter(action=>action==='allow'),['allow','allow']);
+     assert.equal(f.controls.receipts.length,1);
+    }else{
+     assert.ok(original);
+     // A second tab validates the already committed receipt using the original token.
+     const second=await f.context.newPage();
+     await second.goto(origin+'/');
+     await second.waitForFunction(()=>window.__calls.some(a=>a[1]==='hit'));
+     assert.equal(f.controls.receipts.at(-1).receiptId,original.receiptId);
+     assert.equal(f.controls.receipts.at(-1).expiresAt,original.expiresAt);
+     assert.equal(f.operations.filter(action=>action==='allow').length,1);
+     await second.close();
+    }
+    const confirmed=await record();
+    assert.equal(confirmed.token,pending.token);
+    assert.equal(confirmed.operation,'validate');
+    assert.equal(confirmed.time,(original||f.controls.receipts[0]).receivedAt);
+    assert.equal(confirmed.expiry,(original||f.controls.receipts[0]).expiresAt);
+    await settings.click();await p.locator('[data-privacy-withdraw]').click();
+    await p.waitForFunction(()=>!JSON.parse(localStorage.getItem('domUMorya_analyticsConsent_v1')).token);
+    assert.equal(await status.textContent(),'Аналитика отключена.');
+    await p.reload();assert.equal(await p.evaluate(()=>window.__calls.length),0);
+    assert.equal(f.operations.at(-1),'withdraw');
+    assert.deepEqual(f.errors,[]);
+    summaries.push({scenario:'consent retry '+failure,status:'PASS'});
+    console.log('PASS isolated consent recovery '+failure);
+   }finally{await f.context.close();}
   }
   const approval=Promise.withResolvers(),direct=await fixture({allowGate:approval.promise});
   try{

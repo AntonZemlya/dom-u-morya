@@ -383,6 +383,45 @@ def main():
     if a.group=='release' and a.command=='build':result=build(a.commit,Path(a.output or ROOT/'.release-output/universal'))
     elif a.group=='release' and a.command=='qa':
         result=local_qa(a.commit,Path(a.output or ROOT/'.release-output/qa'))
+    elif a.group=='release' and a.command in ('smtp-plan', 'smtp-apply'):
+        ensure(a.archive and a.sha and a.qa, 'SMTP migration requires --archive --sha --qa')
+        raw=Path(a.archive).read_bytes();manifest,_=verify_package(raw,a.sha)
+        ensure(manifest['schema']==V2, 'SMTP migration requires v2 package')
+        qa=read_qa(a.qa,manifest,a.sha)
+        if a.command=='smtp-plan':
+            ensure(a.release_id, 'SMTP migration requires --release-id')
+            result=remote('smtp-plan',policy,release_id=a.release_id,
+                          payload=base64.b64encode(raw).decode(),package_sha256=a.sha,qa=qa)
+            result['http']=http_preflight(result['plan']['snapshot'],require_live=bool(result['plan']['catalog']))
+        else:
+            ensure(a.plan and a.go, 'SMTP migration requires reviewed --plan and exact --go')
+            plan=load(a.plan)['plan'];check_plan(plan,'smtp-migrate',a.go,policy)
+            ensure(plan['schema']=='dom-smtp-plan/v1' and plan['qa']==qa
+                   and plan['package_sha256']==a.sha, 'SMTP plan/package/QA mismatch')
+            state=remote('smtp-status',policy,release_id=plan['release_id'])
+            if state['status']=='NOT_PREPARED':
+                http_preflight(plan['snapshot'],require_live=bool(plan['catalog']))
+            else:
+                ensure(state['status'] in ('PREPARED','REGISTERED')
+                       and state['plan_sha256']==plan['sha256'],
+                       'SMTP recovery requires the same active plan; inspect smtp-status')
+            # A prepared transaction may have the approved intermediate config/manifest pair.
+            # The worker validates that exact state under locks before completing it; readiness
+            # is checked afterwards so an interrupted switch cannot block its own recovery.
+            result=remote('smtp-apply',policy,payload=base64.b64encode(raw).decode(),plan=plan,go=a.go)
+            result['http']=http_preflight(plan['snapshot'],require_live=bool(plan['catalog']))
+    elif a.group=='release' and a.command=='smtp-status':
+        ensure(a.release_id, 'SMTP migration status requires --release-id')
+        result=remote('smtp-status',policy,release_id=a.release_id)
+    elif a.group=='release' and a.command in ('smtp-rollback-plan','smtp-rollback'):
+        if a.command=='smtp-rollback-plan' or not a.go:
+            ensure(not a.go, 'SMTP rollback plan is read-only; use smtp-rollback to apply')
+            ensure(a.release_id, 'SMTP rollback plan requires --release-id')
+            result=remote('smtp-rollback-plan',policy,release_id=a.release_id)
+        else:
+            ensure(a.plan, 'SMTP rollback requires reviewed --plan and exact --go')
+            plan=load(a.plan)['plan'];check_plan(plan,'smtp-rollback',a.go,policy)
+            result=remote('smtp-rollback',policy,plan=plan,go=a.go)
     elif a.group=='release' and (a.command in ('preflight','plan','apply') or (a.command=='verify' and not a.plan)):
         ensure(a.archive and a.sha,'--archive and exact --sha required')
         raw=Path(a.archive).read_bytes();manifest,_=verify_package(raw,a.sha)

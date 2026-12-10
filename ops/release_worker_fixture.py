@@ -31,11 +31,11 @@ def expect_stop(message, operation):
         raise AssertionError('Expected STOP: '+message)
 
 
-def package(public, runtime, modern=True):
+def package(public, runtime, modern=True, version='7.1.1'):
     hashes = {n: core.sha(b) for n, b in runtime.items()}
     descriptor = json.dumps(hashes, separators=(',', ':')).encode()
     identity = core.sha(descriptor)
-    runtime = dict(runtime, **{'manifest.json': core.canonical(dict(identity=identity, files=hashes))})
+    runtime = dict(runtime, **{'manifest.json': core.canonical(dict(identity=identity, version=version, files=hashes))})
     files = {'public/'+n: b for n, b in public.items()}
     files.update({'private/smtp-runtime/'+identity+'/'+n: b for n, b in runtime.items()})
     manifest = dict(schema=core.V2 if modern else 'dom-release/v1', commit='a'*40, origin=core.ORIGIN,
@@ -78,6 +78,8 @@ def run(home, php, output=None):
               core.CATALOG_RUNTIME_FILES | set(core.HTTP_CRITICAL_FILES) | {'.htaccess', 'api/smtp-manifest.php'} | core.SHARED_FILES}
     current = dict(public, **{'index.html': b'legacy index'})
     runtime = {name: b'fixture' for name in core.RUNTIME_FILES if name != 'manifest.json'}
+    runtime_id = core.sha(json.dumps({n: core.sha(b) for n, b in runtime.items()}, separators=(',', ':')).encode())
+    current['api/smtp-manifest.php'] = b'<?php /* fixture ' + runtime_id.encode() + b' */ return [];'
     raw, manifest, members = package(current, runtime, modern=False)
     doc = manager.doc
     doc.mkdir(parents=True)
@@ -86,12 +88,14 @@ def run(home, php, output=None):
     for name, body in current.items():
         core.atomic(doc/name, body, 0o644)
     core.atomic(doc/'.envrc', b'unchanged repository fixture settings', 0o644)
-    core.atomic(manager.private/'config.php', b'<?php return [];')
+    fixture_config = b"<?php return ['SMTP_RUNTIME'=>__DIR__.'/smtp-runtime/" + runtime_id.encode() + b"'];"
+    core.atomic(manager.private/'config.php', fixture_config)
     for name, body in members.items():
         if name.startswith('private/'):
             path = manager.private/name[8:]
             path.parent.mkdir(parents=True, mode=0o700, exist_ok=True)
             core.atomic(path, body)
+    (manager.private/'smtp-runtime').chmod(0o700)
     state_path = manager.private/'lead-state.sqlite3'
     def sql(statement):
         return subprocess.check_output([php, '-n', '-r',
@@ -247,7 +251,7 @@ def run(home, php, output=None):
     assert not (doc/core.temporary_name('script.js')).exists()
     assert all((doc/n).read_bytes() == present[n] for n in core.SHARED_FILES)
     assert (manager.private/'telegram-relay-queue.json').read_bytes() == b'{"queued":[1,2]}'
-    assert (manager.private/'config.php').read_bytes() == b'<?php return [];'
+    assert (manager.private/'config.php').read_bytes() == fixture_config
     assert (rpm/'media/plan.svg').read_bytes() == b'fixture publisher media'
     assert (doc/'.envrc').read_bytes() == b'unchanged repository fixture settings'
     assert sql('SELECT id FROM requests') == b'1'
@@ -277,6 +281,117 @@ def run(home, php, output=None):
     rollback = request('rollback-plan', release_id='after-recovery')
     request('rollback', **rollback)
     php_catalog(advance, 500)
+
+    # Exercise the separate SMTP migration on the actual Python 3.6 worker, including
+    # abrupt process exits. No mock QA validator or shared-component reader is used.
+    smtp_public = {n: (doc/n).read_bytes() for n in manager.snapshot(runtime_id)['public'] if n != '.envrc'}
+    smtp_runtime = {n: b'updated smtp fixture ' + n.encode() for n in core.RUNTIME_FILES if n != 'manifest.json'}
+    smtp_id = core.sha(json.dumps({n: core.sha(b) for n, b in smtp_runtime.items()}, separators=(',', ':')).encode())
+    smtp_public['api/smtp-manifest.php'] = b'<?php /* fixture ' + smtp_id.encode() + b' */ return [];'
+    smtp_raw, smtp_manifest, _ = package(smtp_public, smtp_runtime, version='7.4.1')
+    smtp_sha = core.sha(smtp_raw)
+    smtp_qa = fixture_qa(smtp_manifest, smtp_sha)
+    smtp_review = request('smtp-plan', release_id='smtp-security-fixture',
+                          payload=base64.b64encode(smtp_raw).decode(),
+                          package_sha256=smtp_sha, qa=smtp_qa)
+    def smtp_apply():
+        return request('smtp-apply', payload=base64.b64encode(smtp_raw).decode(),
+                       plan=smtp_review['plan'], go=smtp_review['go'])
+    atomic = core.atomic
+    def interrupt_smtp_preparation():
+        def interrupt(path, *args, **kwargs):
+            if path.name == 'old-config.php':
+                os._exit(79)
+            return atomic(path, *args, **kwargs)
+        core.atomic = interrupt
+        smtp_apply()
+    child_cut(interrupt_smtp_preparation)
+    assert request('smtp-status', release_id='smtp-security-fixture')['status'] == 'NOT_PREPARED'
+    assert (manager.private/'config.php').read_bytes() == fixture_config
+    def interrupt_smtp_manifest(action):
+        def interrupt(src, dst, **kwargs):
+            if dst == 'smtp-manifest.php':
+                os._exit(79)
+            return replace(src, dst, **kwargs)
+        os.replace = interrupt
+        action()
+    child_cut(lambda: interrupt_smtp_manifest(smtp_apply))
+    temporary = doc/'api'/core.temporary_name('smtp-manifest.php')
+    assert temporary.exists()
+    assert request('smtp-status', release_id='smtp-security-fixture')['status'] == 'PREPARED'
+    assert smtp_apply()['status'] == 'REGISTERED'
+    assert not temporary.exists()
+    assert request('status')['phase'] == 'verified'
+    noop = request('plan', release_id='smtp-followup', manifest=smtp_manifest,
+                   package_sha256=smtp_sha, package_bytes=len(smtp_raw), qa=smtp_qa)
+    assert noop['plan']['action'] == 'noop'
+    # Subsequent compatible catalog and shared-report publication must not make
+    # the isolated library rollback impossible or restore their older state.
+    update_catalog(600)
+    for name in core.SHARED_FILES:
+        core.atomic(doc/name, (doc/name).read_bytes()+b'\n/* after SMTP */\n', 0o644)
+    smtp_shared = {name: (doc/name).read_bytes() for name in core.SHARED_FILES}
+    request('baseline', **adopt('static-text', component(smtp_shared, 'f')))
+    smtp_rollback = request('smtp-rollback-plan', release_id='smtp-security-fixture')
+    update_catalog(700)
+    expect_stop('plan drift', lambda: request('smtp-rollback', **smtp_rollback))
+    smtp_rollback = request('smtp-rollback-plan', release_id='smtp-security-fixture')
+    active_before_rollback = manager.catalog_state()
+    child_cut(lambda: interrupt_smtp_manifest(lambda: request('smtp-rollback', **smtp_rollback)))
+    assert temporary.exists()
+    assert request('smtp-rollback', **smtp_rollback)['status'] == 'ROLLED_BACK'
+    assert not temporary.exists()
+    expect_stop('rollback already', smtp_apply)
+    assert manager.catalog_state() == active_before_rollback
+    assert (manager.private/'config.php').read_bytes() == fixture_config
+    assert all((doc/name).read_bytes() == smtp_shared[name] for name in core.SHARED_FILES)
+    assert (manager.private/'telegram-relay-queue.json').read_bytes() == b'{"queued":[1,2]}'
+    assert sql('SELECT id FROM requests') == b'1'
+    assert sql('SELECT id FROM delivery_queue') == b'1'
+    assert request('status')['phase'] == 'verified'
+
+    def smtp_new_plan(migration_id):
+        return request('smtp-plan', release_id=migration_id,
+                       payload=base64.b64encode(smtp_raw).decode(),
+                       package_sha256=smtp_sha, qa=smtp_qa)
+    def smtp_apply_review(review):
+        return request('smtp-apply', payload=base64.b64encode(smtp_raw).decode(),
+                       plan=review['plan'], go=review['go'])
+    # Forward interruption leaves no active registration. RPM can legitimately
+    # advance before the operator returns; only a newly approved recovery may proceed.
+    forward = smtp_new_plan('smtp-recover-forward')
+    child_cut(lambda: interrupt_smtp_manifest(lambda: smtp_apply_review(forward)))
+    update_catalog(800)
+    expect_stop('Catalog or shared component changed', lambda: smtp_apply_review(forward))
+    assert manager.smtp_registration() is None
+    recovery = request('smtp-rollback-plan', release_id='smtp-recover-forward')
+    assert recovery['plan']['transition'] == 'config_switched'
+    latest = manager.catalog_state()
+    assert request('smtp-rollback', **recovery)['status'] == 'ROLLED_BACK'
+    assert manager.catalog_state() == latest
+    # A rollback can also be interrupted before its second file rename. A fresh
+    # recovery plan supersedes, and archives, the stale plan without restoring RPM.
+    forward = smtp_new_plan('smtp-recover-rollback')
+    smtp_apply_review(forward)
+    first_rollback = request('smtp-rollback-plan', release_id='smtp-recover-rollback')
+    child_cut(lambda: interrupt_smtp_manifest(lambda: request('smtp-rollback', **first_rollback)))
+    update_catalog(900)
+    expect_stop('Catalog changed during SMTP rollback', lambda: request('smtp-rollback', **first_rollback))
+    recovery = request('smtp-rollback-plan', release_id='smtp-recover-rollback')
+    assert recovery['plan']['transition'] == 'rollback_config_restored'
+    assert recovery['go'] != first_rollback['go']
+    latest = manager.catalog_state()
+    assert request('smtp-rollback', **recovery)['status'] == 'ROLLED_BACK'
+    assert manager.catalog_state() == latest
+    history = manager.root/'smtp-migrations'/'smtp-recover-rollback'/'rollback-plans'
+    assert json.loads((history/(first_rollback['plan']['sha256']+'.json')).read_bytes()) == first_rollback['plan']
+    assert json.loads((history/(recovery['plan']['sha256']+'.json')).read_bytes()) == recovery['plan']
+    assert (manager.private/'config.php').read_bytes() == fixture_config
+    assert all((doc/name).read_bytes() == smtp_shared[name] for name in core.SHARED_FILES)
+    assert (manager.private/'telegram-relay-queue.json').read_bytes() == b'{"queued":[1,2]}'
+    assert sql('SELECT id FROM requests') == b'1'
+    assert sql('SELECT id FROM delivery_queue') == b'1'
+    assert request('status')['phase'] == 'verified'
     if output:
         evidence = dict(synthetic=True, plan={k: review['plan'][k] for k in (
             'schema', 'release_id', 'commit', 'tree', 'package_sha256', 'manifest_sha256', 'catalog', 'shared',
@@ -294,4 +409,9 @@ if __name__ == '__main__':
     print(json.dumps(dict(status='PASS', python=platform.python_version(), php=php_version,
                           scenarios=['v1-adoption', 'static', 'runtime', 'shared', 'rpm-race',
                                      'manifest-integrity', 'unknown-drift', 'replay', 'hard-interrupt',
-                                     'verify-failure', 'rollback', 'request-and-queue-preserved'])))
+                                     'verify-failure', 'rollback', 'request-and-queue-preserved',
+                                     'smtp-prepare-interrupt', 'smtp-switch-interrupt', 'smtp-noop',
+                                     'smtp-shared-adoption', 'smtp-rollback-rpm-race',
+                                     'smtp-rollback-interrupt', 'smtp-rollback-preserves-state',
+                                     'smtp-replay-rejected', 'smtp-recovery-forward-after-rpm',
+                                     'smtp-recovery-rollback-after-rpm'])))

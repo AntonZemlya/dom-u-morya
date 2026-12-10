@@ -553,6 +553,29 @@ class Manager:
                    'Unregistered shared component bytes or permissions: ' + name)
         return {name: snapshot['public'][name] for name in sorted(SHARED_FILES)}
 
+    def smtp_registration(self):
+        path = self.root / 'smtp-registration.json'
+        if not path.exists():
+            return None
+        ensure(meta(path)['mode'] == 0o600 and meta(path)['uid'] == os.getuid(),
+               'Unsafe SMTP registration')
+        record = json.loads(regular(path))
+        ensure(record.get('schema') == 'dom-smtp-registration/v1'
+               and checksum(record.get('package_sha256'))
+               and checksum(record.get('plan_sha256'))
+               and checksum(record.get('old_identity'))
+               and checksum(record.get('new_identity'))
+               and record['old_identity'] != record['new_identity'],
+               'Invalid SMTP registration')
+        run = real(self.root / 'smtp-migrations' / validate_id(record['migration_id']))
+        ensure(run.is_dir() and stat.S_IMODE(run.stat().st_mode) == 0o700
+               and run.stat().st_uid == os.getuid()
+               and meta(run / 'receipt.json')['mode'] == 0o600
+               and meta(run / 'receipt.json')['uid'] == os.getuid()
+               and json.loads(regular(run / 'receipt.json')) == record,
+               'SMTP registration archive mismatch')
+        return record
+
     def matches_snapshot(self, before, current, *, shared):
         if shared:
             registered = self.shared_registration()
@@ -560,6 +583,20 @@ class Manager:
             self.shared_readback(current, registered['component'])
             before = dict(before, public={n: m for n, m in before['public'].items() if n not in SHARED_FILES})
             current = dict(current, public={n: m for n, m in current['public'].items() if n not in SHARED_FILES})
+        if before == current:
+            return True
+        registration = self.smtp_registration()
+        if registration and before['runtime_identity'] == registration['old_identity'] \
+                and current['runtime_identity'] == registration['new_identity']:
+            old = registration['old']; new = registration['new']
+            ensure(before['config'] == old['config'] and before['runtime'] == old['runtime']
+                   and before['public']['api/smtp-manifest.php'] == old['manifest']
+                   and current['config'] == new['config'] and current['runtime'] == new['runtime']
+                   and current['public']['api/smtp-manifest.php'] == new['manifest'],
+                   'Unregistered SMTP drift: STOP')
+            current = dict(current, config=old['config'], runtime=old['runtime'],
+                           runtime_identity=registration['old_identity'],
+                           public=dict(current['public'], **{'api/smtp-manifest.php': old['manifest']}))
         return before == current
 
     def baseline_plan(self, release_id, component):
@@ -572,11 +609,15 @@ class Manager:
                package_sha256=receipt['package_sha256']), 'Baseline migration requires the current verified release')
         ensure(all(r['phase'] in TERMINAL for r in self.list_backups()), 'Unfinished release: inspect status')
         after = receipt['after']
-        snapshot = self.snapshot(after['runtime_identity'])
+        smtp = self.smtp_registration()
+        identity = (smtp['new_identity'] if smtp and smtp['source_release_id'] == release_id
+                    else after['runtime_identity'])
+        snapshot = self.snapshot(identity)
         shared = self.shared_readback(snapshot, component)
         ensure(set(after['public']) == set(snapshot['public']), 'Baseline paths differ: STOP')
         normalized = dict(snapshot, public=dict(snapshot['public'], **{n: after['public'][n] for n in SHARED_FILES}))
-        ensure(normalized == after, 'Unregistered application or private drift: STOP')
+        ensure(self.matches_snapshot(after, normalized, shared=False),
+               'Unregistered application or private drift: STOP')
         registration = self.shared_registration()
         plan = dict(schema='dom-baseline-plan/v2', action='baseline', domain=DOMAIN, release_id=release_id,
                     package_sha256=receipt['package_sha256'], receipt_sha256=digest(receipt),
@@ -1115,7 +1156,11 @@ class Manager:
         result['is_current']=bool(current and current['release_id']==release_id)
         if result['is_current'] and r['phase'] in ['verified','awaiting_http_verify']:
             try:
-                current_snapshot = self.snapshot(r['after']['runtime_identity'])
+                registration = self.smtp_registration()
+                identity = (registration['new_identity'] if registration and
+                            registration['source_release_id'] == release_id else
+                            r['after']['runtime_identity'])
+                current_snapshot = self.snapshot(identity)
                 registration = self.shared_registration()
                 matches = self.matches_snapshot(r['after'], current_snapshot, shared=registration is not None)
                 result['catalog'] = self.catalog_state()
@@ -1195,13 +1240,13 @@ class Manager:
         real(self.root);rows=[]
         for run in sorted(self.root.iterdir()):
             real(run)
-            if run.name in ('lock', 'current.json', 'shared-report.json'):
+            if run.name in ('lock', 'current.json', 'shared-report.json', 'smtp-registration.json'):
                 continue
-            if run.name == 'shared-receipts':
+            if run.name in ('shared-receipts', 'smtp-migrations'):
                 ensure(run.is_dir() and stat.S_IMODE(run.stat().st_mode) == 0o700
                        and run.stat().st_uid == os.getuid(), 'Unsafe shared receipt directory')
                 continue
-            if run.name in {temporary_name(n) for n in ('current.json', 'shared-report.json')}:
+            if run.name in {temporary_name(n) for n in ('current.json', 'shared-report.json', 'smtp-registration.json')}:
                 safe_temporary(run)
                 continue
             ensure(run.is_dir(),'Unknown manager entry: STOP');validate_id(run.name)
@@ -1233,11 +1278,389 @@ class Manager:
                                      modified_unix=int(s.st_mtime),classification='legacy-preserved',verified_for_manager=False))
         return rows
 
+    def smtp_migration_plan(self, migration_id, raw, package_sha, qa):
+        """Read-only, exact migration of the installed SMTP runtime and its two consumers."""
+        validate_id(migration_id)
+        manifest, files = verify_package(raw, package_sha)
+        ensure(manifest['schema'] == V2, 'SMTP migration requires a v2 package')
+        validate_qa(qa, manifest, package_sha)
+        ensure(self.smtp_registration() is None, 'SMTP migration already registered')
+        pointer = json.loads(regular(self.root / 'current.json'))
+        source_id = validate_id(pointer['release_id'])
+        source_run = self.run(source_id)
+        self.verify_record(source_run)
+        receipt = self.receipt(source_run)
+        ensure(receipt['phase'] == 'verified' and receipt['package_sha256'] == pointer['package_sha256'],
+               'Current verified release required')
+        old_id = receipt['after']['runtime_identity']
+        new_id = manifest['runtime_identity']
+        ensure(old_id != new_id and checksum(old_id) and checksum(new_id), 'Distinct runtime identities required')
+        old = self.snapshot(old_id)
+        ensure(self.matches_snapshot(receipt['after'], old, shared=True), 'Current release drift: STOP')
+        shared = self.shared_registration()
+        ensure(shared is not None, 'Existing v2 shared baseline required')
+        self.shared_readback(old, shared['component'])
+        ensure(all(row['phase'] in TERMINAL for row in self.list_backups()),
+               'Unfinished release: STOP')
+        old_upstream = json.loads(regular(self.runtime(old_id) / 'manifest.json'))
+        new_upstream = json.loads(files['private/smtp-runtime/' + new_id + '/manifest.json'])
+        ensure(old_upstream['version'] == '7.1.1' and new_upstream['version'] == '7.4.1',
+               'Only reviewed PHPMailer 7.1.1 to 7.4.1 migration is supported')
+        target_manifest = files['public/api/smtp-manifest.php']
+        ensure(new_id.encode() in target_manifest and old_id.encode() not in target_manifest,
+               'Candidate SMTP manifest identity mismatch')
+        for name in manifest['public_allowlist']:
+            if name in SHARED_FILES or name == 'api/smtp-manifest.php':
+                continue
+            ensure(old['public'].get(name, {}).get('sha256') == manifest['files']['public/' + name],
+                   'SMTP migration package changes unrelated public file: ' + name)
+        config = regular(self.private / 'config.php')
+        needle = b'/smtp-runtime/' + old_id.encode()
+        ensure(config.count(needle) == 1, 'Expected one pinned SMTP_RUNTIME in private config')
+        new_config = config.replace(needle, b'/smtp-runtime/' + new_id.encode())
+        ensure(sha(config) == old['config']['sha256'], 'Private config changed during plan')
+        catalog = self.catalog_state()
+        needed = len(raw) * 2 + sum(row['size'] for row in old['public'].values()) + self.policy['reserve_bytes']
+        capacity = self.capacity(needed)
+        plan = dict(schema='dom-smtp-plan/v1', action='smtp-migrate', domain=DOMAIN,
+                    release_id=migration_id, source_release_id=source_id,
+                    source_package_sha256=receipt['package_sha256'], source_receipt_sha256=digest(receipt),
+                    package_sha256=package_sha, package_bytes=len(raw),
+                    commit=manifest['commit'], tree=manifest['tree'], manifest_sha256=digest(manifest),
+                    old_identity=old_id, new_identity=new_id, snapshot=old,
+                    snapshot_sha256=digest(old), config_after_sha256=sha(new_config),
+                    public_manifest_after_sha256=sha(target_manifest),
+                    runtime_files={name: manifest['files']['private/smtp-runtime/' + new_id + '/' + name]
+                                   for name in RUNTIME_FILES},
+                    catalog=catalog, shared_registration_sha256=digest(shared),
+                    qa=qa, policy_sha256=digest(self.policy),
+                    quota_evidence_sha256=digest(self.policy.get('quota_evidence', {})))
+        plan['sha256'] = digest(plan)
+        return dict(plan=plan, capacity=capacity, go=self.go(plan))
+
+    def prepare_smtp_run(self, run, plan, raw):
+        # A run becomes resumable only once every immutable backup is durable.
+        # An interrupted preparation cannot leave a half-created transaction ID.
+        mkdir(run.parent)
+        staging = run.parent / ('.prepare-' + run.name)
+        if staging.exists():
+            real(staging)
+            expected = {'plan.json', 'package.tar.gz', 'old-config.php', 'old-manifest.php',
+                        'receipt.json'} | {'old-runtime/' + name for name in RUNTIME_FILES}
+            for path in [staging] + list(staging.rglob('*')):
+                real(path)
+                name = str(path.relative_to(staging))
+                if path.is_dir():
+                    ensure(name in ('.', 'old-runtime', 'old-runtime/src')
+                           and stat.S_IMODE(path.stat().st_mode) == 0o700
+                           and path.stat().st_uid == os.getuid(), 'Unsafe SMTP preparation directory')
+                else:
+                    ensure(name in expected or name in {
+                        str(PurePosixPath(n).with_name(temporary_name(PurePosixPath(n).name)))
+                        for n in expected}, 'Unknown SMTP preparation file')
+                    safe_temporary(path)
+            shutil.rmtree(str(staging))
+        mkdir(staging)
+        atomic(staging / 'plan.json', canonical(plan))
+        atomic(staging / 'package.tar.gz', raw)
+        atomic(staging / 'old-config.php', regular(self.private / 'config.php'))
+        atomic(staging / 'old-manifest.php', regular(self.doc / 'api/smtp-manifest.php'))
+        old_runtime = staging / 'old-runtime'
+        mkdir(old_runtime); mkdir(old_runtime / 'src')
+        for name in RUNTIME_FILES:
+            atomic(old_runtime / name, regular(self.runtime(plan['old_identity']) / name))
+        atomic(staging / 'receipt.json', canonical(dict(phase='prepared', plan_sha256=plan['sha256'])))
+        staging.rename(run)
+        sync_dir(run.parent)
+
+    def smtp_transition_snapshot(self, identity, manifest_bytes):
+        snapshot = self.snapshot(identity)
+        temporary = 'api/' + temporary_name('smtp-manifest.php')
+        if temporary in snapshot['public']:
+            path = self.doc / temporary
+            safe_temporary(path, modes=(0o644,))
+            targets = manifest_bytes if isinstance(manifest_bytes, tuple) else (manifest_bytes,)
+            data = regular(path)
+            ensure(any(target.startswith(data) for target in targets),
+                   'Unexpected SMTP manifest temporary bytes')
+            # Only the worker-owned, exact target prefix is recoverable. atomic() removes it.
+            snapshot['public'].pop(temporary)
+        return snapshot
+
+    def smtp_migration_apply(self, raw, plan, go):
+        self.check_plan(plan, 'smtp-migrate', go)
+        ensure(plan['schema'] == 'dom-smtp-plan/v1' and sha(raw) == plan['package_sha256'],
+               'Wrong SMTP migration package')
+        manifest, files = verify_package(raw, plan['package_sha256'])
+        validate_qa(plan['qa'], manifest, plan['package_sha256'])
+        ensure(manifest['commit'] == plan['commit'] and manifest['tree'] == plan['tree']
+               and digest(manifest) == plan['manifest_sha256'] and len(raw) == plan['package_bytes'],
+               'SMTP migration candidate changed')
+        with self.lock(publisher_runtime=plan['catalog'] is not None):
+            run_root = self.root / 'smtp-migrations'
+            run = run_root / validate_id(plan['release_id'])
+            if not run.exists():
+                fresh = self.smtp_migration_plan(plan['release_id'], raw, plan['package_sha256'], plan['qa'])
+                ensure(fresh['plan'] == plan and fresh['capacity']['ready'],
+                       'SMTP plan drift or insufficient capacity')
+                self.prepare_smtp_run(run, plan, raw)
+            receipt = json.loads(regular(run / 'receipt.json'))
+            ensure(receipt['phase'] in ('prepared', 'registered')
+                   and not (run / 'rollback-plan.json').exists(),
+                   'SMTP rollback already started or completed; do not replay migration GO')
+            ensure(receipt['plan_sha256'] == plan['sha256'], 'SMTP receipt plan mismatch')
+            ensure(json.loads(regular(run / 'plan.json')) == plan
+                   and sha(regular(run / 'package.tar.gz')) == plan['package_sha256'],
+                   'SMTP migration archive differs from approved plan')
+            old_config = regular(run / 'old-config.php')
+            old_manifest = regular(run / 'old-manifest.php')
+            old = plan['snapshot']
+            ensure(sha(old_config) == old['config']['sha256']
+                   and sha(old_manifest) == old['public']['api/smtp-manifest.php']['sha256'],
+                   'SMTP backup SHA mismatch')
+            for name in RUNTIME_FILES:
+                ensure(sha(regular(run / 'old-runtime' / name)) == old['runtime'][name]['sha256'],
+                       'Old runtime backup mismatch')
+            target_config = old_config.replace(b'/smtp-runtime/' + plan['old_identity'].encode(),
+                                                b'/smtp-runtime/' + plan['new_identity'].encode())
+            ensure(sha(target_config) == plan['config_after_sha256'], 'Target config SHA mismatch')
+            target_manifest = files['public/api/smtp-manifest.php']
+            ensure(sha(target_manifest) == plan['public_manifest_after_sha256'],
+                   'Target public SMTP manifest SHA mismatch')
+            runtime = self.runtime(plan['new_identity'])
+            mkdir(self.private / 'smtp-runtime'); mkdir(runtime); mkdir(runtime / 'src')
+            for name in RUNTIME_FILES:
+                path = runtime / name
+                data = files['private/smtp-runtime/' + plan['new_identity'] + '/' + name]
+                ensure(sha(data) == plan['runtime_files'][name], 'Candidate runtime SHA mismatch')
+                if path.exists():
+                    ensure(meta(path)['sha256'] == sha(data) and meta(path)['mode'] == 0o600,
+                           'Pre-existing runtime differs: STOP')
+                else:
+                    atomic(path, data)
+            ensure(json.loads(regular(self.root / 'current.json')) ==
+                   dict(release_id=plan['source_release_id'], package_sha256=plan['source_package_sha256']),
+                   'Source release changed during SMTP migration')
+            ensure(self.catalog_state() == plan['catalog']
+                   and digest(self.shared_registration()) == plan['shared_registration_sha256'],
+                   'Catalog or shared component changed during SMTP migration')
+            live = self.smtp_transition_snapshot(plan['old_identity'], target_manifest)
+            ensure(live['directories'] == old['directories'] and live['runtime'] == old['runtime']
+                   and {k:v for k,v in live['public'].items() if k != 'api/smtp-manifest.php'} ==
+                       {k:v for k,v in old['public'].items() if k != 'api/smtp-manifest.php'},
+                   'Unrelated production drift during SMTP migration')
+            config_sha = live['config']['sha256']
+            manifest_sha = live['public']['api/smtp-manifest.php']['sha256']
+            ensure((config_sha, manifest_sha) in (
+                (old['config']['sha256'], old['public']['api/smtp-manifest.php']['sha256']),
+                (plan['config_after_sha256'], old['public']['api/smtp-manifest.php']['sha256']),
+                (plan['config_after_sha256'], plan['public_manifest_after_sha256'])),
+                'Unexpected partial SMTP transition: STOP')
+            if config_sha == old['config']['sha256']:
+                atomic(self.private / 'config.php', target_config, 0o600, old['config'])
+            if manifest_sha == old['public']['api/smtp-manifest.php']['sha256'] or \
+                    (self.doc / 'api' / temporary_name('smtp-manifest.php')).exists():
+                atomic(self.doc / 'api/smtp-manifest.php', target_manifest, 0o644,
+                       old['public']['api/smtp-manifest.php'])
+            after = self.snapshot(plan['new_identity'])
+            ensure(after['config']['sha256'] == plan['config_after_sha256']
+                   and after['public']['api/smtp-manifest.php']['sha256'] == plan['public_manifest_after_sha256']
+                   and {name: row['sha256'] for name, row in after['runtime'].items()} == plan['runtime_files'],
+                   'SMTP migration readback failed')
+            record = dict(schema='dom-smtp-registration/v1', phase='registered',
+                          migration_id=plan['release_id'], source_release_id=plan['source_release_id'],
+                          source_package_sha256=plan['source_package_sha256'],
+                          package_sha256=plan['package_sha256'], plan_sha256=plan['sha256'],
+                          go_sha256=sha(go.encode()), old_identity=plan['old_identity'],
+                          new_identity=plan['new_identity'], catalog=plan['catalog'],
+                          old=dict(config=old['config'], runtime=old['runtime'],
+                                   manifest=old['public']['api/smtp-manifest.php']),
+                          new=dict(config=after['config'], runtime=after['runtime'],
+                                   manifest=after['public']['api/smtp-manifest.php']))
+            atomic(run / 'receipt.json', canonical(record))
+            atomic(self.root / 'smtp-registration.json', canonical(record))
+            ensure(self.smtp_registration() == record and self.matches_snapshot(
+                   old, after, shared=False), 'SMTP registration readback failed')
+            return dict(status='REGISTERED', migration_id=run.name,
+                        old_identity=plan['old_identity'], new_identity=plan['new_identity'],
+                        package_sha256=plan['package_sha256'], plan_sha256=plan['sha256'],
+                        config_preserved_except_runtime=True, public_files_changed=1)
+
+    def smtp_recovery_state(self, migration_id, allow_terminal=False):
+        """Read a completed journal and recognize only its exact recoverable states."""
+        run = real(self.root / 'smtp-migrations' / validate_id(migration_id))
+        ensure(run.is_dir() and stat.S_IMODE(run.stat().st_mode) == 0o700
+               and run.stat().st_uid == os.getuid(), 'Private SMTP journal required')
+        source = json.loads(regular(run / 'plan.json'))
+        unsigned = dict(source); supplied = unsigned.pop('sha256')
+        ensure(supplied == digest(unsigned) and source['schema'] == 'dom-smtp-plan/v1'
+               and source['domain'] == DOMAIN and source['action'] == 'smtp-migrate'
+               and source['release_id'] == migration_id
+               and source['snapshot_sha256'] == digest(source['snapshot']),
+               'Invalid SMTP source plan')
+        raw = regular(run / 'package.tar.gz')
+        manifest, files = verify_package(raw, source['package_sha256'])
+        validate_qa(source['qa'], manifest, source['package_sha256'])
+        ensure(len(raw) == source['package_bytes'] and digest(manifest) == source['manifest_sha256']
+               and manifest['commit'] == source['commit'] and manifest['tree'] == source['tree']
+               and manifest['runtime_identity'] == source['new_identity']
+               and source['snapshot']['runtime_identity'] == source['old_identity'],
+               'SMTP journal candidate mismatch')
+        pointer = json.loads(regular(self.root / 'current.json'))
+        ensure(pointer == dict(release_id=source['source_release_id'],
+                               package_sha256=source['source_package_sha256']),
+               'A later release exists: rollback its application first')
+        source_run = self.run(source['source_release_id'])
+        self.verify_record(source_run)
+        ensure(digest(self.receipt(source_run)) == source['source_receipt_sha256'],
+               'SMTP source receipt changed')
+        receipt = json.loads(regular(run / 'receipt.json'))
+        phases = ('prepared', 'registered', 'rolled_back') if allow_terminal else ('prepared', 'registered')
+        ensure(receipt['phase'] in phases and receipt['plan_sha256'] == source['sha256'],
+               'SMTP journal is not recoverable')
+        old = source['snapshot']
+        old_config = regular(run / 'old-config.php')
+        old_manifest = regular(run / 'old-manifest.php')
+        ensure(sha(old_config) == old['config']['sha256']
+               and sha(old_manifest) == old['public']['api/smtp-manifest.php']['sha256'],
+               'SMTP rollback backup mismatch')
+        for name in RUNTIME_FILES:
+            ensure(sha(regular(run / 'old-runtime' / name)) == old['runtime'][name]['sha256'],
+                   'Old runtime backup mismatch')
+        needle = b'/smtp-runtime/' + source['old_identity'].encode()
+        ensure(old_config.count(needle) == 1, 'Invalid saved SMTP config')
+        new_config = old_config.replace(needle, b'/smtp-runtime/' + source['new_identity'].encode())
+        new_manifest = files['public/api/smtp-manifest.php']
+        ensure(sha(new_config) == source['config_after_sha256']
+               and sha(new_manifest) == source['public_manifest_after_sha256'],
+               'SMTP rollback target mismatch')
+        registration = self.smtp_registration()
+        ensure(registration is None or
+               (registration['migration_id'] == migration_id
+                and registration['plan_sha256'] == source['sha256']),
+               'Another SMTP migration is registered')
+        rolling_back = (run / 'rollback-plan.json').exists()
+        targets = (old_manifest, new_manifest) if rolling_back else (new_manifest,)
+        current = self.smtp_transition_snapshot(source['old_identity'], targets)
+        shared = self.shared_registration()
+        ensure(shared is not None, 'Registered shared baseline required')
+        self.shared_readback(current, shared['component'])
+        excluded = SHARED_FILES | {'api/smtp-manifest.php'}
+        ensure(current['runtime'] == old['runtime'] and current['directories'] == old['directories']
+               and {k:v for k,v in current['public'].items() if k not in excluded} ==
+                   {k:v for k,v in old['public'].items() if k not in excluded},
+               'Unrelated drift during SMTP recovery')
+        expected_config = dict(old['config'], sha256=sha(new_config), size=len(new_config))
+        expected_manifest = dict(old['public']['api/smtp-manifest.php'],
+                                 sha256=sha(new_manifest), size=len(new_manifest))
+        ensure(current['config'] in (old['config'], expected_config)
+               and current['public']['api/smtp-manifest.php'] in
+                   (old['public']['api/smtp-manifest.php'], expected_manifest),
+               'Unrecognized SMTP config or manifest metadata')
+        config_new = current['config'] == expected_config
+        manifest_new = current['public']['api/smtp-manifest.php'] == expected_manifest
+        ensure(not (manifest_new and not config_new) or rolling_back,
+               'Rollback intermediate state lacks its durable journal')
+        if config_new or manifest_new:
+            runtime = self.runtime(source['new_identity'])
+            ensure(runtime.is_dir() and stat.S_IMODE(runtime.stat().st_mode) == 0o700
+                   and runtime.stat().st_uid == os.getuid(), 'Unsafe target SMTP runtime')
+            for name in RUNTIME_FILES:
+                item = meta(runtime / name)
+                ensure(item['sha256'] == source['runtime_files'][name]
+                       and item['mode'] == 0o600 and item['uid'] == os.getuid(),
+                       'Target SMTP runtime differs from journal')
+        transition = {(False, False): 'old', (True, False): 'config_switched',
+                      (True, True): 'new', (False, True): 'rollback_config_restored'}[(config_new, manifest_new)]
+        temporary = self.doc / 'api' / temporary_name('smtp-manifest.php')
+        state = dict(snapshot=current, snapshot_sha256=digest(current),
+                     transition=transition, catalog=self.catalog_state(),
+                     shared_registration_sha256=digest(shared),
+                     migration_receipt_sha256=digest(receipt),
+                     registration_sha256=digest(registration) if registration else None,
+                     temporary_manifest=meta(temporary) if temporary.exists() else None)
+        return run, source, receipt, state, old_config, old_manifest
+
+    def smtp_rollback_plan(self, migration_id):
+        run, source, receipt, state, _, _ = self.smtp_recovery_state(migration_id)
+        # A fresh plan can recover an interrupted forward switch or rollback after
+        # independent RPM/shared publication. Its new GO remains bound to that live state.
+        plan = dict(state, schema='dom-smtp-rollback/v1', action='smtp-rollback', domain=DOMAIN,
+                    release_id=migration_id, package_sha256=source['package_sha256'],
+                    source_plan_sha256=source['sha256'], policy_sha256=digest(self.policy))
+        plan['sha256'] = digest(plan)
+        return dict(plan=plan, go=self.go(plan))
+
+    def smtp_rollback(self, plan, go):
+        self.check_plan(plan, 'smtp-rollback', go)
+        ensure(plan['schema'] == 'dom-smtp-rollback/v1', 'Wrong SMTP rollback schema')
+        with self.lock(publisher_runtime=plan['catalog'] is not None):
+            run = self.root / 'smtp-migrations' / validate_id(plan['release_id'])
+            rollback_path = run / 'rollback-plan.json'
+            stored = json.loads(regular(rollback_path)) if rollback_path.exists() else None
+            if stored != plan:
+                ensure(self.smtp_rollback_plan(plan['release_id'])['plan'] == plan,
+                       'SMTP rollback plan drift')
+                history = run / 'rollback-plans'
+                mkdir(history)
+                for item in ([stored] if stored is not None else []) + [plan]:
+                    unsigned = dict(item); supplied = unsigned.pop('sha256')
+                    ensure(supplied == digest(unsigned), 'Invalid previous SMTP rollback plan')
+                    archived = history / (supplied + '.json')
+                    if not archived.exists():
+                        atomic(archived, canonical(item))
+                    ensure(regular(archived) == canonical(item), 'SMTP rollback history mismatch')
+                atomic(rollback_path, canonical(plan))
+            run, source, receipt, state, old_config, old_manifest = self.smtp_recovery_state(
+                plan['release_id'], allow_terminal=True)
+            ensure(plan['source_plan_sha256'] == source['sha256']
+                   and plan['package_sha256'] == source['package_sha256'],
+                   'SMTP rollback plan source mismatch')
+            ensure(state['catalog'] == plan['catalog'], 'Catalog changed during SMTP rollback')
+            ensure(state['shared_registration_sha256'] == plan['shared_registration_sha256'],
+                   'Shared component changed during SMTP rollback')
+            if receipt['phase'] == 'rolled_back':
+                ensure(receipt['rollback_plan_sha256'] == plan['sha256']
+                       and receipt['rollback_go_sha256'] == sha(go.encode())
+                       and state['transition'] == 'old' and state['registration_sha256'] is None,
+                       'Terminal SMTP rollback receipt mismatch')
+            else:
+                ensure(state['migration_receipt_sha256'] == plan['migration_receipt_sha256'],
+                       'SMTP migration receipt changed during rollback')
+            # Removing the registration is the final cleanup after both old files are back.
+            ensure(state['registration_sha256'] == plan['registration_sha256']
+                   or (state['registration_sha256'] is None and state['transition'] == 'old'),
+                   'SMTP registration changed during rollback')
+            current = state['snapshot']; old = source['snapshot']
+            if current['config'] != old['config']:
+                atomic(self.private / 'config.php', old_config, 0o600, old['config'])
+            temporary = self.doc / 'api' / temporary_name('smtp-manifest.php')
+            if current['public']['api/smtp-manifest.php'] != old['public']['api/smtp-manifest.php'] or temporary.exists():
+                atomic(self.doc / 'api/smtp-manifest.php', old_manifest, 0o644,
+                       old['public']['api/smtp-manifest.php'])
+            ensure(self.matches_snapshot(old, self.snapshot(source['old_identity']), shared=True),
+                   'SMTP rollback readback failed')
+            pointer = self.root / 'smtp-registration.json'
+            if pointer.exists():
+                record = self.smtp_registration()
+                ensure(digest(record) == plan['registration_sha256'],
+                       'SMTP registration changed during rollback')
+                safe_unlink(pointer)
+            receipt['phase'] = 'rolled_back'
+            receipt['rollback_plan_sha256'] = plan['sha256']
+            receipt['rollback_go_sha256'] = sha(go.encode())
+            atomic(run / 'receipt.json', canonical(receipt))
+            return dict(status='ROLLED_BACK', migration_id=run.name,
+                        old_identity=source['old_identity'], config_preserved=True,
+                        mutable_lead_state_untouched=True)
+
     def prune_plan(self, now=None):
         now=int(time.time()) if now is None else now;rows=self.list_backups()
         verified=sorted([r for r in rows if r['phase']=='verified'],key=lambda r:(r['created_unix'],r['release_id']),reverse=True)
         keep=set(r['release_id'] for r in verified[:self.policy['keep_verified']])
         if (self.root/'current.json').exists():keep.add(json.loads(regular(self.root/'current.json'))['release_id'])
+        smtp = self.smtp_registration()
+        if smtp:keep.add(smtp['source_release_id'])
         config_seen=set()
         for row in verified:
             if row['config_fingerprint'] not in config_seen:
@@ -1282,6 +1705,25 @@ class Manager:
 
 def dispatch(request, home=HOME):
     manager=Manager(home=home, policy=request['policy']);op=request['operation'];p=request.get('plan')
+    if op in ('smtp-plan', 'smtp-apply'):
+        raw = base64.b64decode(request['payload'])
+        if op == 'smtp-plan':
+            return manager.smtp_migration_plan(request['release_id'], raw,
+                                               request['package_sha256'], request['qa'])
+        return manager.smtp_migration_apply(raw, p, request['go'])
+    if op == 'smtp-status':
+        migration_id = validate_id(request['release_id'])
+        run = manager.root / 'smtp-migrations' / migration_id
+        if not run.exists():
+            return dict(status='NOT_PREPARED', migration_id=migration_id)
+        receipt = json.loads(regular(run / 'receipt.json'))
+        return dict(status=receipt['phase'].upper(), migration_id=migration_id,
+                    plan_sha256=receipt['plan_sha256'],
+                    registered=manager.smtp_registration() == receipt)
+    if op == 'smtp-rollback-plan':
+        return manager.smtp_rollback_plan(request['release_id'])
+    if op == 'smtp-rollback':
+        return manager.smtp_rollback(p, request['go'])
     if op in ('preflight', 'plan'):
         manifest = request['manifest']
         ensure(manifest['schema'] == V2, 'New releases require a v2 manifest')

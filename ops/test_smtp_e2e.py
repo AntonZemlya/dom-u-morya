@@ -60,7 +60,23 @@ class E2E(unittest.TestCase):
         for name in ['.htaccess','api/lead-core.php','api/lead.php','api/form-status.php']:
             (self.doc/name).write_bytes(subprocess.check_output(['git','show',remote.BASE+':'+name],cwd=ROOT))
         self.published={'base_commit':remote.BASE,'files':{str(p.relative_to(self.doc)):remote.metadata(p)['sha256'] for p in self.doc.rglob('*') if p.is_file() and p.name!='.envrc'}}
-        self.payload=Path(os.environ.get('SMTP_QA_PACKAGE',str(ROOT/'.release-output/form-002/smtp-update.tar.gz'))).read_bytes();self.package_sha=cli.sha(self.payload)
+        self.payload=Path(os.environ.get('SMTP_QA_PACKAGE',str(ROOT/'.release-output/form-002/smtp-update.tar.gz'))).read_bytes()
+        # The archived GO A flow uses its historical pre-BCC handler. Keep that
+        # handler in this disposable fixture while exercising the new PHPMailer
+        # runtime. The current production bundle is tested separately.
+        historical='edbd4962fe15b7c009dcf86487d8ab1d24ca2f7c'
+        old_manifest, old_files=remote.unpack(self.payload,cli.sha(self.payload))
+        old_files['public/api/lead-smtp.php']=subprocess.check_output(
+            ['git','show',historical+':api/lead-smtp.php'],cwd=ROOT)
+        old_files['public/api/smtp-manifest.php']=(ROOT/'api/smtp-manifest.php').read_bytes()
+        old_manifest['files']={name:cli.sha(data) for name,data in sorted(old_files.items())}
+        buffer=io.BytesIO()
+        with tarfile.open(fileobj=buffer,mode='w:gz') as archive:
+            for name,data in sorted({**old_files,'manifest.json':json.dumps(old_manifest).encode()}.items()):
+                member=tarfile.TarInfo(name);member.size=len(data)
+                member.mode=0o644 if name.startswith('public/') else 0o600
+                archive.addfile(member,io.BytesIO(data))
+        self.payload=buffer.getvalue();self.package_sha=cli.sha(self.payload)
         self.manifest,_=remote.unpack(self.payload,self.package_sha);self.template=(ROOT/'ops/smtp_e2e_wrapper.php').read_bytes()
         self.processes=[]
         self.smtpdir=self.home/'sink';self.smtpdir.mkdir(mode=0o700);(self.smtpdir/'mode').write_text('success')

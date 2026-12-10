@@ -15,7 +15,7 @@ SEO/legal и синтетические release/backup/restore/rollback/prune/CM
 
 `npm run ci:full` включает fast, локальный эквивалент проверок RPM mail, общей
 отчётности и уведомлений, обязательные PHP **8.4** (OpenSSL/ctype), Composer
-validate/audit, PHPMailer 7.1.1 по lock/manifest, fake SMTP с TLS/ошибками/неопределённым
+validate/audit, PHPMailer 7.4.1 по lock/manifest, fake SMTP с TLS/ошибками/неопределённым
 результатом, HTTP API, согласие, fallback, error/success и no-JS, Playwright Chromium
 1440/768/390/320, каталог/PDF, SEO/performance, 57 пар SVG/preview и dotfile security.
 Отдельный `manager-guard-http` запускает изолированный Apache с exact принятой

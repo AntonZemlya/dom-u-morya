@@ -27,6 +27,10 @@ class Release(E2E):
             path = source/'dist'/name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(subprocess.check_output(['git', 'show', revision+':'+name], cwd=ROOT))
+        # This is a disposable historical FORM-004 handler fixture. Its generated
+        # SMTP descriptor must identify the current test runtime; archived releases
+        # and receipts are never edited to make the fixture pass.
+        (source/'dist/api/smtp-manifest.php').write_bytes((ROOT/'api/smtp-manifest.php').read_bytes())
         for name in remote.CONTROL + ['composer.lock']:
             path = source/name
             path.parent.mkdir(parents=True, exist_ok=True)

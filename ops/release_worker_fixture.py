@@ -400,10 +400,30 @@ def run(home, php, output=None):
         output.write_bytes(core.canonical(evidence))
 
 
+def transport_fixture():
+    # The target interpreter executes the exact production bootstrap. Neither
+    # a >128 KiB worker nor a >128 KiB request is placed in a command argument.
+    from release_transport import BOOTSTRAP
+    source = b'def dispatch(request):\n    return request\n' + b'# worker padding\n' * 9000
+    request = dict(operation='fixture', payload='private fixture data\n' * 9000,
+                   policy={'fixture': True}, go='GO fixture', qa={'nested': ['value', True, None]})
+    assert len(source) > 128 * 1024 and len(core.canonical(request)) > 128 * 1024
+    command = [sys.executable, '-B', '-c', BOOTSTRAP]
+    assert all(len(value.encode()) < 4096 for value in command)
+    envelope = dict(core=base64.b64encode(source).decode(), request=request)
+    response = subprocess.check_output(command, input=core.canonical(envelope))
+    assert json.loads(response) == request
+    error_source = b"def dispatch(request):\n    raise RuntimeError('fixture worker STOP')\n"
+    envelope['core'] = base64.b64encode(error_source).decode()
+    response = subprocess.check_output(command, input=core.canonical(envelope))
+    assert json.loads(response) == {'operation_error': 'fixture worker STOP'}
+
+
 if __name__ == '__main__':
     php_bin = sys.argv[1]
     php_version = subprocess.check_output([php_bin, '-n', '-r', 'echo PHP_VERSION;']).decode()
     assert php_version.startswith('8.4.'), php_version
+    transport_fixture()
     with tempfile.TemporaryDirectory(prefix='dom-release-worker-') as directory:
         run(Path(directory).resolve(), php_bin, Path(sys.argv[2]) if len(sys.argv) > 2 else None)
     print(json.dumps(dict(status='PASS', python=platform.python_version(), php=php_version,
@@ -414,4 +434,5 @@ if __name__ == '__main__':
                                      'smtp-shared-adoption', 'smtp-rollback-rpm-race',
                                      'smtp-rollback-interrupt', 'smtp-rollback-preserves-state',
                                      'smtp-replay-rejected', 'smtp-recovery-forward-after-rpm',
-                                     'smtp-recovery-rollback-after-rpm'])))
+                                     'smtp-recovery-rollback-after-rpm', 'stdin-transport-large-payload',
+                                     'stdin-transport-worker-error'])))

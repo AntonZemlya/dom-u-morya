@@ -316,6 +316,9 @@ class Lifecycle(unittest.TestCase):
         (self.private/'config.php').write_bytes(b'fixture secret; no PHP execution');(self.private/'config.php').chmod(0o600)
         (self.private/'state').mkdir(mode=0o700);(self.private/'state/state.json').write_bytes(b'mutable-current')
         self.other=self.home/'domains/other.example';self.other.mkdir();(self.other/'index.html').write_bytes(b'untouched')
+        # Public fixture permissions model the webroot, independent of the operator umask.
+        for path in self.doc.rglob('*'):
+            if path.is_file():path.chmod(0o644)
         self.baseline=self.m.snapshot(self.identity)
 
     def tearDown(self):self.tmp.cleanup()
@@ -1459,6 +1462,67 @@ class SMTPMigration(unittest.TestCase):
         self.assertTrue(all((self.doc / name).read_bytes() == b'latest registered shared report'
                             for name in c.SHARED_FILES))
         self.assertEqual((self.private / 'state/state.json').read_bytes(), b'mutable-current')
+
+
+class RemoteTransport(unittest.TestCase):
+    def test_large_worker_and_request_use_only_stdin_and_fixed_argv(self):
+        actual_run = subprocess.run
+        target_python = os.environ.get('RELEASE_PYTHON36_BIN', sys.executable)
+        commands = []
+        def local_ssh_shim(argv, **kwargs):
+            self.assertEqual(argv[:-1], ['ssh', '-o', 'BatchMode=yes', '-o',
+                             'StrictHostKeyChecking=yes', '-o', 'ConnectTimeout=15', cli.HOST])
+            commands.append(argv)
+            self.assertTrue(all(len(item.encode()) < 4096 for item in argv))
+            self.assertNotIn('PRIVATE_REQUEST_MARKER', argv[-1])
+            self.assertNotIn('WORKER_SOURCE_PADDING', argv[-1])
+            command = cli.shlex.split(argv[-1])
+            self.assertEqual(command[:3], ['python3', '-B', '-c'])
+            self.assertEqual(command[3], cli.BOOTSTRAP)
+            return actual_run([target_python, '-B', '-c', command[3]], **kwargs)
+        with tempfile.TemporaryDirectory(prefix='dom-transport-') as folder:
+            worker = Path(folder) / 'worker.py'
+            source = b'def dispatch(request):\n    return request\n' + b'# WORKER_SOURCE_PADDING\n' * 7000
+            self.assertGreater(len(source), 128 * 1024)
+            worker.write_bytes(source)
+            policy = {'fixture': True}
+            data = 'PRIVATE_REQUEST_MARKER — request data, never shell code\n' * 5000
+            request = dict(operation='fixture', policy=policy, payload=data,
+                           go='GO fixture exact', qa={'nested': ['utf8: квартира', True, None]})
+            self.assertGreater(len(c.canonical(request)), 128 * 1024)
+            with patch.object(cli, 'CORE', worker), patch.object(cli.subprocess, 'run', side_effect=local_ssh_shim):
+                self.assertEqual(cli.remote('fixture', policy, payload=data,
+                                            go=request['go'], qa=request['qa']), request)
+                worker.write_bytes(b'def dispatch(request):\n    return request\n')
+                self.assertEqual(cli.remote('short', policy), dict(operation='short', policy=policy))
+            self.assertEqual(commands[0], commands[1])
+
+    def test_transport_failure_or_invalid_output_stops_without_retry_or_output_leak(self):
+        outcomes = [
+            OSError('fixture private error text'),
+            subprocess.TimeoutExpired(['ssh'], 600, output=b'fixture private output'),
+            subprocess.CompletedProcess(['ssh'], 255, b'fixture private output', b'fixture private stderr'),
+            subprocess.CompletedProcess(['ssh'], 0, b'fixture private not-json', b''),
+            subprocess.CompletedProcess(['ssh'], 0, b'[]', b''),
+        ]
+        for outcome in outcomes:
+            with self.subTest(outcome=type(outcome).__name__):
+                kwargs = {'side_effect': outcome} if isinstance(outcome, Exception) else {'return_value': outcome}
+                with patch.object(cli.subprocess, 'run', **kwargs) as run:
+                    with self.assertRaises(RuntimeError) as caught:
+                        cli.remote('status', {'fixture': True})
+                self.assertIn('STOP', str(caught.exception))
+                self.assertIn('inspect status', str(caught.exception))
+                self.assertNotIn('fixture private', str(caught.exception))
+                self.assertEqual(run.call_count, 1)
+
+    def test_worker_operation_error_remains_an_error(self):
+        outcome = subprocess.CompletedProcess(['ssh'], 0,
+                    c.canonical({'operation_error': 'Exact owner GO required'}), b'')
+        with patch.object(cli.subprocess, 'run', return_value=outcome) as run:
+            with self.assertRaisesRegex(RuntimeError, 'Exact owner GO required'):
+                cli.remote('apply', {'fixture': True}, go='wrong')
+        self.assertEqual(run.call_count, 1)
 
 
 if __name__=='__main__':unittest.main()

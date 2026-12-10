@@ -20,6 +20,7 @@ from release_core import (DOMAIN, ORIGIN, RUNTIME_FILES, check_plan, canonical, 
                           http_files, http_profile, ui_path, V2, QA_CHECKS,
                           SHARED_COMPONENT, SHARED_FILES, validate_qa)
 from release_http import ConnectionFailure, HTTPClient, TransportFailure
+from release_transport import BOOTSTRAP
 import url_matrix
 
 ROOT=Path(__file__).resolve().parent.parent
@@ -71,18 +72,23 @@ def build(commit, output):
 
 def remote(operation, policy, **kwargs):
     request=dict(operation=operation,policy=policy,**kwargs)
-    code=base64.b64encode(CORE.read_bytes()).decode()
-    source = ("import base64,json,sys\nexec(compile(base64.b64decode('" + code +
-              "'),'dom-release-core','exec'))\nrequest=json.load(sys.stdin)\n"
-              "try: result=dispatch(request)\n"
-              "except RuntimeError as error: result={'operation_error':str(error)}\n"
-              "print(json.dumps(result))")
-    command='python3 -B -c '+shlex.quote(source)
-    result=subprocess.run(['ssh','-o','BatchMode=yes','-o','StrictHostKeyChecking=yes','-o','ConnectTimeout=15',HOST,command],
-                          input=canonical(request),stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=600)
-    ensure(result.returncode==0, 'SSH operation failed or outcome unknown: STOP; inspect status, never automatically replay')
-    response = json.loads(result.stdout)
-    if isinstance(response, dict) and 'operation_error' in response:
+    envelope=dict(core=base64.b64encode(CORE.read_bytes()).decode(), request=request)
+    # Linux limits each argv element independently. Keep the remote command fixed;
+    # neither worker source nor potentially large archive/request bytes belong in argv.
+    command='python3 -B -c '+shlex.quote(BOOTSTRAP)
+    failure='SSH operation failed or outcome unknown: STOP; inspect status, never automatically replay'
+    try:
+        result=subprocess.run(['ssh','-o','BatchMode=yes','-o','StrictHostKeyChecking=yes','-o','ConnectTimeout=15',HOST,command],
+                              input=canonical(envelope),stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=600)
+    except (OSError, subprocess.TimeoutExpired):
+        raise RuntimeError(failure) from None
+    ensure(result.returncode==0, failure)
+    try:
+        response=json.loads(result.stdout)
+    except (ValueError, UnicodeDecodeError):
+        raise RuntimeError('Invalid SSH worker response or outcome unknown: STOP; inspect status, never automatically replay') from None
+    ensure(isinstance(response,dict), 'Invalid SSH worker response: STOP; inspect status, never automatically replay')
+    if 'operation_error' in response:
         raise RuntimeError(response['operation_error'])
     return response
 

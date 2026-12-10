@@ -19,7 +19,7 @@ async function fill(p){await p.locator('#name-input').fill('Синтетичес
   // Live-enabled UI must hide the disabled-service notice without removing the fallback.
   assert.equal(await p.locator('#form-availability').isVisible(),false);
   let posted; p.on('request',r=>{if(r.method()==='POST')posted=r;});
-  await p.locator('#submit-btn').click();await p.waitForFunction(()=>document.getElementById('form-status').textContent.includes('Запрос принят на обработку'));
+  await p.locator('#submit-btn').click();await p.waitForFunction(()=>document.getElementById('form-status').textContent === 'Заявка принята');
   assert.equal(mails().length,1);assert.match(mails()[0].body,/Квартира № 6 \(лот 22825\)/);
   assert.equal(posted.postDataJSON().lotId,'22825');assert.equal(posted.postDataJSON().phone,'+70000000000');
   assert.equal(posted.postDataJSON().consent,true);assert.equal(await p.locator('#consent-input').isChecked(),false);
@@ -52,7 +52,7 @@ async function fill(p){await p.locator('#name-input').fill('Синтетичес
  assert.equal(oldResponse.status(),409);
  assert.equal((await oldResponse.json()).error,'catalog_reload_required');
  await legacy.waitForFunction(()=>document.querySelector('#form-status').textContent.includes('по телефону агентства'));
- assert.doesNotMatch(await legacy.locator('#form-status').innerText(),/Запрос принят/);
+ assert.doesNotMatch(await legacy.locator('#form-status').innerText(),/Заявка принята|Запрос принят/);
  assert.equal(mails().length,0);
  await legacy.locator('#plans-grid [data-action="calc-here"]').first().click();
  assert.equal(await legacy.evaluate(() => calcDocHtml({}, '').includes('не являются офертой')), true);
@@ -74,19 +74,19 @@ async function fill(p){await p.locator('#name-input').fill('Синтетичес
  await p.route('**/api/lead.php',async route=>{await route.fetch();await route.abort('failed');});
  await p.locator('#submit-btn').click();await p.waitForFunction(()=>document.getElementById('form-status').textContent.includes('Не удалось подтвердить'));
  assert.equal(mails().length,1);await p.unroute('**/api/lead.php');await p.locator('#submit-btn').click();
- await p.waitForFunction(()=>document.getElementById('form-status').textContent.includes('Запрос принят на обработку'));assert.equal(mails().length,1);
- assert.match(mails()[0].body,/ИПОТЕЧНЫЙ РАСЧЁТ/);
+ await p.waitForFunction(()=>document.getElementById('form-status').textContent === 'Заявка принята');assert.equal(mails().length,1);
+ assert.match(mails()[0].body,/Ипотечный расчёт/);
  for(const text of ['Квартира № 6 (лот 22825)','7 117 760 ₽','Первоначальный взнос: 20%','Срок: 20 лет','Ставка: 6%','Программа: Семейная ипотека','synthetic@example.invalid','Способ связи: Telegram','Удобное время: 12:00–15:00'])assert.ok(mails()[0].body.includes(text),text);
  for(const [code,copy] of [[422,'Проверьте'],[429,'Слишком много'],[409,'Повторная отправка'],[500,'Запрос не принят'],[503,'временно недоступен']]){
   await p.route('**/api/lead.php',r=>r.fulfill({status:code,contentType:'application/json',body:'{"ok":false}'}));
   await p.locator('#consent-input').check();await p.locator('#submit-btn').click();await p.waitForFunction(copy=>document.getElementById('form-status').textContent.includes(copy),copy);
-  assert.doesNotMatch(await p.locator('#form-status').innerText(),/Запрос принят/);await p.unroute('**/api/lead.php');
+  assert.doesNotMatch(await p.locator('#form-status').innerText(),/Заявка принята|Запрос принят/);await p.unroute('**/api/lead.php');
  }
  assert.equal(mails().length,1);
  await p.route('**/api/lead.php',r=>r.fulfill({status:200,contentType:'text/html',body:'<b>untrusted server diagnostic</b>'}));
  await p.locator('#consent-input').check();await p.locator('#submit-btn').click();
  await p.waitForFunction(()=>document.getElementById('form-status').textContent.includes('Ответ сервера не подтвердил'));
- assert.doesNotMatch(await p.locator('#form-status').innerText(),/untrusted server diagnostic|Запрос принят/);await p.unroute('**/api/lead.php');
+ assert.doesNotMatch(await p.locator('#form-status').innerText(),/untrusted server diagnostic|Заявка принята|Запрос принят/);await p.unroute('**/api/lead.php');
  // HTTP envelope/security rejection paths against PHP, without a real mail transport.
  const post=(body,headers={},method='POST')=>fetch(base+'/api/lead.php',{method,headers:{'Content-Type':'application/json','Origin':base,'X-Lead-Request':'1','Idempotency-Key':'a'.repeat(32),...headers},...(method==='GET'?{}:{body})});
  for(const [response,code] of [[await post('{}',{},'GET'),405],[await post('{broken'),400],[await post('x'.repeat(8193)),413],[await post('{}',{'Origin':'https://forged.invalid'}),403],[await post('{}',{'Content-Type':'text/plain'}),415]]){
@@ -95,7 +95,7 @@ async function fill(p){await p.locator('#name-input').fill('Синтетичес
  await p.locator('#calc-plan-clear').click();
  await p.locator('#rate-range').evaluate(e=>{e.value='7.5';e.dispatchEvent(new Event('input',{bubbles:true}));});
  await p.locator('#send-to-form').click();await p.locator('#consent-input').check();await p.locator('#submit-btn').click();
- await p.waitForFunction(()=>document.getElementById('form-status').textContent.includes('Запрос принят на обработку'));
+ await p.waitForFunction(()=>document.getElementById('form-status').textContent === 'Заявка принята');
  assert.equal(mails().length,2);assert.match(mails()[1].body,/Ставка: 7,5%/);assert.match(mails()[1].body,/Программа: Индивидуальный расчёт/);assert.doesNotMatch(mails()[1].body,/КВАРТИРА/);
  fs.unlinkSync(path.join(temp,'config.php'));
  assert.equal((await (await fetch(base+'/api/form-status.php')).json()).enabled,false);assert.equal((await post('{}',{'Origin':'https://zhk-dom-umorya.ru'})).status,503);

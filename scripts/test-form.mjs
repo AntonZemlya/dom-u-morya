@@ -38,16 +38,16 @@ const audit=()=>fs.existsSync(temp+'/smtp-audit.jsonl')?fs.readFileSync(temp+'/s
 const pause=ms=>new Promise(r=>setTimeout(r,ms));
 const previewDir=path.join(root,'.test-output/form-004');fs.mkdirSync(previewDir,{recursive:true});
 const plain=m=>m.body.replace(/\r\n/g,'\n').trimEnd();
-const moscow=seconds=>{const parts=Object.fromEntries(new Intl.DateTimeFormat('ru-RU',{timeZone:'Europe/Moscow',day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'}).formatToParts(new Date(seconds*1000)).map(p=>[p.type,p.value]));return `${parts.day}.${parts.month}.${parts.year}, ${parts.hour}:${parts.minute}:${parts.second} МСК`;};
+const moscow=seconds=>{const parts=Object.fromEntries(new Intl.DateTimeFormat('ru-RU',{timeZone:'Europe/Moscow',day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'}).formatToParts(new Date(seconds*1000)).map(p=>[p.type,p.value]));return `${parts.day}.${parts.month}.${parts.year}, ${parts.hour}:${parts.minute} МСК`;};
 const privateAudit=id=>Object.values(JSON.parse(fs.readFileSync(temp+'/state/state.json')).items).find(item=>item.id===id);
 const formatChecks=(m,id)=>{
  assert.equal(m.subject,'ЖК «Дом у моря» — новая заявка');assert.equal(m.messageId,'<'+id+'@zhk-dom-umorya.ru>');
  for(const secret of [id,'Оператор:','UTC','consent-personal-data.html','/#contact','family','regional','custom'])assert.ok(![m.subject,m.body].join(' ').includes(secret),'No technical value: '+secret);
  const audit=privateAudit(id);assert.equal(audit.consentVersion,'2026-10-31');assert.equal(audit.status,'accepted');
- assert.equal(plain(m).split('\n')[1],'Дата и время: '+moscow(audit.created));assert.doesNotMatch(plain(m),/\n{3,}/);
+ assert.equal(plain(m).split('\n')[1],moscow(audit.created));assert.doesNotMatch(plain(m),/\n{3,}/);
  return moscow(audit.created);
 };
-const consentLines=date=>['','СОГЛАСИЕ НА ОБРАБОТКУ ПЕРСОНАЛЬНЫХ ДАННЫХ','Отдельная галочка: подтверждена.','Редакция согласия: 2026-10-31','Дата и время подтверждения: '+date,'Способ: отметка согласия и отправка формы на zhk-dom-umorya.ru.'];
+
 const preview=(m,name)=>{fs.writeFileSync(path.join(previewDir,name+'-email.txt'),'Тема: '+m.subject+'\n\n'+plain(m)+'\n');fs.copyFileSync(temp+'/received.eml',path.join(previewDir,name+'.eml'));};
 let server,log='',smtpLog='';smtp.stderr.on('data',b=>{smtpLog+=b;});
 try{
@@ -70,20 +70,22 @@ try{
  reset();assert.equal((await status()).enabled,true);const key=randomUUID(),accepted=await post(payload,key);assert.equal(accepted.status,202);const result=await accepted.json();
  assert.match(accepted.headers.get('cache-control'),/no-store/);assert.equal(mails().length,1);const m=mails()[0];
  const fullDate=formatChecks(m,result.id);
+ assert.equal(m.multipart,true);assert.ok(m.html.includes('<b>Имя:</b>'));
+ for(const field of ['СОГЛАСИЕ','Редакция согласия','Снимок каталога:']) assert.ok(!m.body.includes(field)&&!m.html.includes(field));
  assert.equal(m.from,'ЖК Дом у моря <sales@zhk-dom-umorya.ru>');assert.equal(m.to,'info@anyara.ru');assert.equal(m.replyTo,payload.email);
  assert.equal(m.sender,'<sales@zhk-dom-umorya.ru>');assert.deepEqual(m.recipients,['<info@anyara.ru>','<azm1982@yandex.ru>']);assert.equal(m.contentType,'text/plain');assert.equal(m.charset,'utf-8');assert.equal(m.encoding,'base64');
- assert.equal(plain(m),['Новая заявка с сайта ЖК «Дом у моря»','Дата и время: '+fullDate,'','КОНТАКТЫ','Имя: '+payload.name,'Телефон: '+payload.phone,
-  'E-mail: '+payload.email,'Способ связи: Telegram','Удобное время: 12:00–15:00','','КВАРТИРА','Категория: Студия','Квартира № 6 (лот 22825)',
-  'Этаж: 2','Площадь: 29 м²','Стоимость по каталогу: 7 117 760 ₽','Вид планировки: с мебелью','','ИПОТЕЧНЫЙ РАСЧЁТ','Стоимость для расчёта: 7 117 760 ₽',
+ assert.equal(plain(m),['ЖК «Дом у моря» · Новая заявка',fullDate,'','Контакты','Имя: '+payload.name,'Телефон: '+payload.phone,
+  'E-mail: '+payload.email,'Способ связи: Telegram','Удобное время: 12:00–15:00','','Квартира','Категория: Студия','Квартира № 6 (лот 22825)',
+  'Этаж: 2','Площадь: 29 м²','Стоимость по каталогу: 7 117 760 ₽','Вид планировки: с мебелью','','Ипотечный расчёт','Стоимость для расчёта: 7 117 760 ₽',
   'Первоначальный взнос: 20%','Срок: 20 лет','Ставка: 6%','Программа: Семейная ипотека','','Расчёт предварительный и не является предложением банка.',
-  '', 'Стоимость и наличие квартиры требуют подтверждения агентством.',...consentLines(fullDate)].join('\n'));
+  '', 'Стоимость и наличие квартиры требуют подтверждения агентством.'].join('\n'));
  assert.equal(audit().filter(x=>x.command==='MAIL').length,1);assert.equal(audit().filter(x=>x.command==='RCPT').length,2);assert.equal(audit().filter(x=>x.command==='DATA').length,1);
  assert.doesNotMatch(m.headers,/^bcc:/im);assert.ok(!m.headers.includes('azm1982@yandex.ru'));
  preview(m,'full');
  assert.ok(audit().some(x=>x.auth===true&&x.tls));assert.ok(audit().filter(x=>['AUTH','MAIL','RCPT','DATA'].includes(x.command)).every(x=>x.tls));
  assert.equal((await post(payload,key)).status,202);assert.equal((await post(payload)).status,202);assert.equal(mails().length,1);assert.equal((await post({...payload,name:'Изменено'},key)).status,409);
  reset();const concurrentKey=randomUUID(),concurrent=await Promise.all([post(payload,concurrentKey),post(payload,concurrentKey)]);assert.ok(concurrent.every(r=>r.status===202));assert.equal(mails().length,1);
- console.log('PASS FORM-004 full received MIME: exact human subject/body, Moscow seconds, private consent audit, unchanged Message-ID/Reply-To/TLS/replay');
+ console.log('PASS FORM-004 full received MIME: exact human subject/body, Moscow submission time, private consent audit, unchanged Message-ID/Reply-To/TLS/replay');
  for(const mode of ['no_starttls','wrong_name','auth_fail','rcpt_fail','bcc_fail','data_fail','accept_drop','accept_timeout']){
   reset(mode);config();const key=randomUUID(),reply=await post(payload,key);assert.equal(reply.status,502,mode);assert.equal((await reply.json()).error,'mail_unavailable');
   if(['rcpt_fail','bcc_fail'].includes(mode))assert.equal(audit().filter(x=>x.command==='DATA').length,0,'No partial envelope DATA');
@@ -108,8 +110,8 @@ try{
  reset();const minimal={name:payload.name,phone:payload.phone,consent:true,consentVersion:payload.consentVersion};const minimalResponse=await post(minimal);assert.equal(minimalResponse.status,202);
  const minimalResult=await minimalResponse.json();const minimalMail=mails()[0];const minimalDate=formatChecks(minimalMail,minimalResult.id);assert.deepEqual(minimalMail.recipients,['<info@anyara.ru>','<azm1982@yandex.ru>']);assert.ok(!minimalMail.headers.includes('azm1982@yandex.ru'));
  assert.equal(minimalMail.replyTo,'');assert.equal(minimalMail.contentType,'text/plain');assert.equal(minimalMail.charset,'utf-8');
- assert.equal(plain(minimalMail),['Новая заявка с сайта ЖК «Дом у моря»','Дата и время: '+minimalDate,'','КОНТАКТЫ','Имя: '+payload.name,'Телефон: '+payload.phone,...consentLines(minimalDate)].join('\n'));
- for(const absent of ['E-mail:','Способ связи:','Удобное время:','Категория:','Вид планировки:','не указан','КВАРТИРА','ИПОТЕЧНЫЙ РАСЧЁТ'])assert.ok(!minimalMail.body.includes(absent));
+ assert.equal(plain(minimalMail),['ЖК «Дом у моря» · Новая заявка',minimalDate,'','Контакты','Имя: '+payload.name,'Телефон: '+payload.phone].join('\n'));
+ for(const absent of ['E-mail:','Способ связи:','Удобное время:','Категория:','Вид планировки:','не указан','Квартира','Ипотечный расчёт'])assert.ok(!minimalMail.body.includes(absent));
  preview(minimalMail,'minimal');
  fs.writeFileSync(path.join(previewDir,'format-results.json'),JSON.stringify({full_received_mime:'PASS',minimal_received_mime:'PASS',
   subject:'ЖК «Дом у моря» — новая заявка',full_moscow_time:fullDate,minimal_moscow_time:minimalDate,

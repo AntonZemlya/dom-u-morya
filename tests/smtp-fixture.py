@@ -98,11 +98,14 @@ class Handler(socketserver.BaseRequestHandler):
                         send('554 rejected')
                         continue
                     msg = BytesParser(policy=policy.default).parsebytes(bytes(data))
-                    received = {'subject':str(msg['Subject']), 'body':msg.get_content(),
+                    plain = msg.get_body(preferencelist=('plain',))
+                    html = msg.get_body(preferencelist=('html',))
+                    received = {'subject':str(msg['Subject']), 'body':plain.get_content(),
+                                'multipart':msg.is_multipart(), 'html':html.get_content() if html else '',
                                 'from':str(msg['From']), 'to':str(msg['To']),
                                 'replyTo':str(msg['Reply-To'] or ''), 'messageId':str(msg['Message-ID']),
-                                'contentType':msg.get_content_type(), 'charset':msg.get_content_charset(),
-                                'encoding':str(msg['Content-Transfer-Encoding']),
+                                'contentType':plain.get_content_type(), 'charset':plain.get_content_charset(),
+                                'encoding':str(plain['Content-Transfer-Encoding']),
                                 'headers':str(msg).split('\n\n',1)[0], 'sender':sender, 'recipients':envelope}
                     with LOCK:
                         target = ROOT/'fake-mail.json'

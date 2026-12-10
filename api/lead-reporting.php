@@ -11,6 +11,7 @@ const REPORT_SITES = [
     'dom-u-morya' => 'ЖК «Дом у моря»',
     'sadovye-kvartaly' => 'ЖК «Садовые кварталы»',
     'zhk-u' => 'ЖК «Ю»',
+    'gardarika-club' => 'ЖК Гардарика Клаб',
 ];
 
 function reportBoundary(int $now): int

@@ -1,0 +1,13 @@
+{
+  "catalog": {
+    "format": "dom-rpm-catalog/v1",
+    "state_schema": 1,
+    "snapshot_schema": 1
+  },
+  "shared": {
+    "lead-report/v1": [
+      "api/lead-report.php",
+      "api/lead-reporting.php"
+    ]
+  }
+}

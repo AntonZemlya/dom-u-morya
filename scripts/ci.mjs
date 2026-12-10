@@ -49,6 +49,10 @@ try{
   n('smtp-runtime','scripts/smtp-runtime.mjs',['composer']);
   run('catalog-sync-smtp','python3',['-B','ops/test_catalog_mail.py'],['php84','smtp-runtime']);
   run('form-smtp','npm',['run','test:form'],['php84','smtp-runtime','production-build']);
+  run('rpm-mail','python3',['-B','tests/test_rpm_mail.py'],['php84','smtp-runtime']);
+  run('lead-delivery',env.PHP84_BIN||'php',['tests/lead-delivery.php'],['php84']);
+  run('lead-reporting',env.PHP84_BIN||'php',['tests/lead-reporting.php'],['php84']);
+  run('notification-presentation',env.PHP84_BIN||'php',['tests/notification-presentation.php'],['php84']);
   n('chromium','tests/ci-browser-dependency.cjs');
   // A loopback preview for the historical SEO/performance tests; closed in finally.
   preview=spawn(process.execPath,['tests/ci-preview.cjs'],{cwd:root,env,stdio:['ignore','pipe','pipe']});

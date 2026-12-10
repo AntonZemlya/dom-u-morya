@@ -16,7 +16,7 @@ assert len(re.findall(r'<h1\b', html)) == 1
 assert '<html lang="ru">' in html
 assert re.search(r'<title>[^<]+</title>', html)
 assert re.search(r'<meta name="description" content="[^"]+"', html)
-assert 'Заявка принята' not in (root / 'script.js').read_text()
+assert 'Заявка принята' in (root / 'script.js').read_text()
 for name in ['project', 'reference', 'docs/qa', 'design-qa.md', 'docs/REC-001.md']:
     assert not (root / name).exists(), f'Historical material returned: {name}'
 

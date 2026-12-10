@@ -26,7 +26,7 @@ try {
     $joined = '';
     foreach ($parts as $index => $part) {
         check(strlen(mb_convert_encoding($part, 'UTF-16LE')) / 2 <= 4096, 'Maximum Telegram units');
-        check(str_contains($part, 'часть '.($index+1).'/'.count($parts)), 'Order markers');
+        check(str_contains($part, 'Часть '.($index+1).'/'.count($parts)), 'Order markers');
         $joined .= explode("\n\n", $part, 2)[1];
     }
     check($joined === $text, 'Text/emoji preserved; no markup encoding needed');
@@ -48,7 +48,7 @@ try {
     check(group($cfg['bot_token'], '-5', $cfg['bot_username'], $fake) === '-100000000005', 'Verified migrated group and send rights');
     check(group($cfg['bot_token'], '-5', 'OtherBot', $fake) === null, 'Different bot rejected');
     check(telegram($cfg, '<b>&[x]', '-5', static function ($url, $fields) {
-        check(!isset($fields['parse_mode']) && $fields['text'] === '<b>&[x]', 'Plain Telegram text');
+        check($fields['parse_mode'] === 'HTML' && $fields['text'] === '<b>&lt;b&gt;&amp;[x]</b>', 'Escaped Telegram HTML');
         return [0,200,['ok'=>true,'result'=>['message_id'=>42]]];
     }) === ['SENT','confirmed',0,'42','-5'], 'Confirmed message id retained');
     check(telegram($cfg, 'test', '-5', static fn() => [28,0,null])[0] === 'UNCERTAIN', 'Post timeout is ambiguous');

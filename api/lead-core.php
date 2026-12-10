@@ -159,20 +159,20 @@ function message(array $v, string $id, int $now): array {
     $views = ['furnished'=>'с мебелью','unfurnished'=>'без мебели','floor'=>'на этаже'];
     $times = ['9-12'=>'09:00–12:00','12-15'=>'12:00–15:00','15-18'=>'15:00–18:00'];
     $programs = ['family'=>'Семейная ипотека','regional'=>'Льготная ипотека','custom'=>'Индивидуальный расчёт'];
-    $lines = ['Новая заявка с сайта ЖК «Дом у моря»', 'Дата и время: '.$date->format('d.m.Y, H:i:s').' МСК',
-        '', 'КОНТАКТЫ', 'Имя: '.$v['name'], 'Телефон: '.$v['phone']];
+    $lines = ['ЖК «Дом у моря» · Новая заявка', $date->format('d.m.Y, H:i').' МСК',
+        '', 'Контакты', 'Имя: '.$v['name'], 'Телефон: '.$v['phone']];
     if ($v['email'] !== '') $lines[] = 'E-mail: '.$v['email'];
     if ($v['channel'] !== '') $lines[] = 'Способ связи: '.$v['channel'];
     if ($v['callTime'] !== '') $lines[] = 'Удобное время: '.$times[$v['callTime']];
-    if ($v['requestKind'] === 'full') array_push($lines, '', 'ЗАПРОС', 'Полная оплата: актуальный прайс и условия.');
+    if ($v['requestKind'] === 'full') array_push($lines, '', 'Запрос', 'Полная оплата: актуальный прайс и условия.');
     if ($v['lot']) {
         $lot = $v['lot'];
-        array_push($lines, '', 'КВАРТИРА', 'Категория: '.$categories[$v['category']],
+        array_push($lines, '', 'Квартира', 'Категория: '.$categories[$v['category']],
             'Квартира № '.$lot['number'].' (лот '.$lot['id'].')', 'Этаж: '.$lot['floor'],
             'Площадь: '.$number($lot['area_m2']).' м²', 'Стоимость по каталогу: '.$money($lot['price_rub']));
         if ($v['planView'] !== '') $lines[] = 'Вид планировки: '.$views[$v['planView']];
     } elseif ($v['category'] !== '' || $v['planView'] !== '') {
-        array_push($lines, '', 'ПРЕДПОЧТЕНИЯ');
+        array_push($lines, '', 'Предпочтения');
         if ($v['category'] !== '') $lines[] = 'Интересующая категория: '.$categories[$v['category']];
         if ($v['planView'] !== '') $lines[] = 'Вид планировки: '.$views[$v['planView']];
     }
@@ -180,16 +180,13 @@ function message(array $v, string $id, int $now): array {
         $c = $v['calculation'];
         $term = $c['term'];
         $years = $term % 100 >= 11 && $term % 100 <= 14 ? 'лет' : match ($term % 10) { 1=>'год', 2,3,4=>'года', default=>'лет' };
-        array_push($lines, '', 'ИПОТЕЧНЫЙ РАСЧЁТ', 'Стоимость для расчёта: '.$money($c['price']),
+        array_push($lines, '', 'Ипотечный расчёт', 'Стоимость для расчёта: '.$money($c['price']),
             'Первоначальный взнос: '.$c['downPct'].'%', 'Срок: '.$term.' '.$years,
             'Ставка: '.$number($c['rate']).'%', 'Программа: '.$programs[$c['program']],
             '', 'Расчёт предварительный и не является предложением банка.');
     }
     if ($v['lot']) array_push($lines, '', 'Стоимость и наличие квартиры требуют подтверждения агентством.');
-    array_push($lines, '', 'СОГЛАСИЕ НА ОБРАБОТКУ ПЕРСОНАЛЬНЫХ ДАННЫХ',
-        'Отдельная галочка: подтверждена.', 'Редакция согласия: '.CONSENT_VERSION,
-        'Дата и время подтверждения: '.$date->format('d.m.Y, H:i:s').' МСК',
-        'Способ: отметка согласия и отправка формы на zhk-dom-umorya.ru.');
+
     return ['subject'=>'ЖК «Дом у моря» — новая заявка',
         'body'=>implode("\r\n", $lines), 'id'=>$id, 'replyTo'=>$v['email']];
 }

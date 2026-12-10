@@ -248,9 +248,25 @@ function receipt(PDO $db, string $id, bool $duplicate = false): array
     return ['id' => $id, 'duplicate' => $duplicate, 'delivery' => $waiting ? 'pending' : 'accepted'];
 }
 
+/** Presentation only: keep request IDs and consent evidence in private state. */
+function notificationHtml(string $body): string
+{
+    $lines = preg_split('/\r\n|\r|\n/u', $body);
+    foreach ($lines as $i => &$line) {
+        $line = htmlspecialchars($line, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+        if ($i === 0 || in_array($line, ['Контакты', 'Квартира', 'Подборка квартир', 'Выбранный корпус', 'Параметры покупки', 'Ипотечный расчёт', 'Запрос', 'Предпочтения'], true)) {
+            $line = '<b>'.$line.'</b>';
+        } elseif (preg_match('/^([\p{L}][\p{L} .-]{0,39}:)(.*)$/u', $line, $match)) {
+            $line = '<b>'.$match[1].'</b>'.$match[2];
+        }
+    }
+    unset($line);
+    return implode("\n", $lines);
+}
+
 function telegramParts(array $message, string $title): array
 {
-    // Plain text: Telegram receives no parse_mode. Count conservatively in UTF-16 units.
+    // Split plain text before HTML escaping; Telegram limits parsed UTF-16 units.
     $body = str_replace(["\r\n", "\r"], "\n", $message['body']);
     $chunks = [];
     $chunk = '';
@@ -268,7 +284,7 @@ function telegramParts(array $message, string $title): array
     $chunks[] = $chunk;
     $total = count($chunks);
     foreach ($chunks as $i => &$part) {
-        $part = $title."\nЗаявка ".$message['id'].($total > 1 ? ' · часть '.($i + 1).'/'.$total : '')."\n\n".$part;
+        $part = ($total > 1 ? 'Часть '.($i + 1).'/'.$total."\n\n" : '').$part;
     }
     return $chunks;
 }
@@ -332,7 +348,7 @@ function group(string $token, string $id, string $bot, ?callable $http = null, ?
 function telegram(array $cfg, string $text, string $chat, ?callable $http = null, ?string &$resolved = null): array
 {
     [$error, $status, $body] = ($http ?? post(...))('https://api.telegram.org/bot'.$cfg['bot_token'].'/sendMessage', [
-        'chat_id' => $chat, 'text' => $text, 'link_preview_options' => '{"is_disabled":true}',
+        'chat_id' => $chat, 'text' => notificationHtml($text), 'parse_mode' => 'HTML', 'link_preview_options' => '{"is_disabled":true}',
     ]);
     $message = $body['result']['message_id'] ?? null;
     if (!$error && $status === 200 && ($body['ok'] ?? false) === true && is_int($message) && $message > 0) {

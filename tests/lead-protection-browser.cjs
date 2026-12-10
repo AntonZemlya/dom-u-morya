@@ -101,7 +101,7 @@ async function scenario(browser, mode) {
       assert.equal(receipt.id, committed.id);
       assert.equal(receipt.duplicate, true);
     }
-    await page.waitForFunction(selector => /Доставка уведомлений продолжается/.test(document.querySelector(selector)?.textContent), selectors.pending, {timeout: 12500});
+    await page.waitForFunction(selector => /^Заявка принята$/.test(document.querySelector(selector)?.textContent), selectors.pending, {timeout: 12500});
     assert.equal(body.length, mode === 'loss' ? 2 : 1);
     assert.equal(body[0].data.captchaFallback, mode === 'normal' ? undefined : mode === 'settings' ? 'settings' : 'widget');
     assert.equal(Boolean(body[0].data.captchaToken), mode === 'normal');

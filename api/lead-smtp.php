@@ -1,6 +1,8 @@
 <?php
 declare(strict_types=1);
 namespace DomLead;
+require_once __DIR__.'/lead-delivery.php';
+
 
 /** Loopback fixture requires an explicit process flag and can never run in web PHP. */
 function smtpTest(array $cfg): bool {
@@ -114,7 +116,14 @@ function smtpTransport(array $m, array $cfg, bool $controlOnly = false, ?callabl
         }
         if ($m['replyTo'] !== '') $mail->addReplyTo($m['replyTo']);
         $mail->Subject = $m['subject'];
-        $mail->Body = $m['body'];
+        if ($controlOnly) {
+            $mail->Body = $m['body'];
+        } else {
+        $mail->isHTML(true);
+        $mail->AltBody = $m['body'];
+        $mail->Body = '<!doctype html><html lang="ru"><body><div style="font:16px/1.5 Arial,sans-serif;max-width:640px;color:#222">'
+            .nl2br(\SiteLeads\notificationHtml($m['body']), false).'</div></body></html>';
+        }
         $mail->MessageID = '<'.$m['id'].'@zhk-dom-umorya.ru>';
         if ($mail->send()) return $reportState ? 'accepted' : true;
     } catch (\Throwable) {

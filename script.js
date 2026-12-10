@@ -989,8 +989,7 @@ async function handleSubmit(){
       }[result.error] || messages[response.status] || 'Запрос не принят. Позвоните или напишите агентству.';
       throw new Error('rejected');
     }
-    status.textContent = 'Запрос принят на обработку. Номер: ' + result.id + '. Агентство свяжется с вами по указанным контактам.';
-    if (result.delivery === 'pending') status.textContent = 'Запрос принят на обработку. Доставка уведомлений продолжается. Номер: ' + result.id + '.';
+    status.textContent = 'Заявка принята';
     if(!result.duplicate && !attempt.analyticsEmitted){attempt.analyticsEmitted=true;document.dispatchEvent(new Event('dom:lead-accepted'));}
     state.consent = false;
     state.blurred.consent = false; // The post-success reset must not show a new consent error.

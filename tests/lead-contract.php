@@ -25,7 +25,7 @@ function error(int $code, callable $fn): void {
 }
 try {
     $one=request([]); check(count($mails)===1); check(!isset($mails[0]['to']));
-    check(str_contains($mails[0]['body'],'7 117 760 ₽')); check(str_contains($mails[0]['body'],'Редакция согласия: 2026-10-31'));
+    check(str_contains($mails[0]['body'],'7 117 760 ₽')); check(!str_contains($mails[0]['body'],'Редакция согласия:'));
     check($mails[0]['subject']==='ЖК «Дом у моря» — новая заявка'); check(!str_contains($mails[0]['body'],$one['id']));
     $audit=array_values(json_decode(file_get_contents($dir.'/state.json'),true)['items'])[0];
     check($audit['created']===$now && $audit['consentVersion']===DomLead\CONSENT_VERSION && $audit['id']===$one['id']);
@@ -103,17 +103,17 @@ try {
     $formatted=DomLead\message($validated,'20261031-0123456789abcdef',$stamp);
     check(date_default_timezone_get()==='America/Los_Angeles');date_default_timezone_set($previousTZ);
     $expected=<<<'BODY'
-Новая заявка с сайта ЖК «Дом у моря»
-Дата и время: 31.10.2026, 14:33:57 МСК
+ЖК «Дом у моря» · Новая заявка
+31.10.2026, 14:33 МСК
 
-КОНТАКТЫ
+Контакты
 Имя: Синтетический SMTP E2E
 Телефон: +70000000000
 E-mail: synthetic@example.invalid
 Способ связи: Telegram
 Удобное время: 12:00–15:00
 
-КВАРТИРА
+Квартира
 Категория: Студия
 Квартира № 6 (лот 22825)
 Этаж: 2
@@ -121,7 +121,7 @@ E-mail: synthetic@example.invalid
 Стоимость по каталогу: 7 117 760 ₽
 Вид планировки: с мебелью
 
-ИПОТЕЧНЫЙ РАСЧЁТ
+Ипотечный расчёт
 Стоимость для расчёта: 7 117 760 ₽
 Первоначальный взнос: 20%
 Срок: 20 лет
@@ -131,29 +131,23 @@ E-mail: synthetic@example.invalid
 Расчёт предварительный и не является предложением банка.
 
 Стоимость и наличие квартиры требуют подтверждения агентством.
-
-СОГЛАСИЕ НА ОБРАБОТКУ ПЕРСОНАЛЬНЫХ ДАННЫХ
-Отдельная галочка: подтверждена.
-Редакция согласия: 2026-10-31
-Дата и время подтверждения: 31.10.2026, 14:33:57 МСК
-Способ: отметка согласия и отправка формы на zhk-dom-umorya.ru.
 BODY;
     check(str_replace("\r\n","\n",$formatted['body'])===$expected);
     check($formatted['subject']==='ЖК «Дом у моря» — новая заявка' && $formatted['id']==='20261031-0123456789abcdef' && $formatted['replyTo']===$full['email']);
     foreach (['20261031-0123456789abcdef','Оператор:','UTC','consent-personal-data.html','/#contact','family'] as $technical) check(!str_contains($formatted['subject'].' '.$formatted['body'],$technical));
     $minimal=DomLead\validate(json_encode(['name'=>$payload['name'],'phone'=>$payload['phone'],'consent'=>true,'consentVersion'=>DomLead\CONSENT_VERSION],JSON_THROW_ON_ERROR));
     $simple=DomLead\message($minimal,'20261031-0000000000000000',$stamp);
-    check($simple['body']==="Новая заявка с сайта ЖК «Дом у моря»\r\nДата и время: 31.10.2026, 14:33:57 МСК\r\n\r\nКОНТАКТЫ\r\nИмя: Синтетический тест\r\nТелефон: +70000000000\r\n\r\nСОГЛАСИЕ НА ОБРАБОТКУ ПЕРСОНАЛЬНЫХ ДАННЫХ\r\nОтдельная галочка: подтверждена.\r\nРедакция согласия: 2026-10-31\r\nДата и время подтверждения: 31.10.2026, 14:33:57 МСК\r\nСпособ: отметка согласия и отправка формы на zhk-dom-umorya.ru.");
+    check($simple['body']==="ЖК «Дом у моря» · Новая заявка\r\n31.10.2026, 14:33 МСК\r\n\r\nКонтакты\r\nИмя: Синтетический тест\r\nТелефон: +70000000000");
     check($simple['replyTo']==='');
     $rollover=DomLead\message($minimal,'20261031-0000000000000000',(new DateTimeImmutable('2026-10-30T22:01:02+00:00'))->getTimestamp());
-    check(str_contains($rollover['body'],'31.10.2026, 01:01:02 МСК'));
+    check(str_contains($rollover['body'],'31.10.2026, 01:01 МСК'));
     $manual=$minimal;$manual['calculation']=array_replace($calc,['term'=>21,'rate'=>7.5,'program'=>'custom']);
     $manualMail=DomLead\message($manual,'20261031-0000000000000000',$stamp);
     check(str_contains($manualMail['body'],'Срок: 21 год') && str_contains($manualMail['body'],'Ставка: 7,5%') && str_contains($manualMail['body'],'Программа: Индивидуальный расчёт'));
-    check(!str_contains($manualMail['body'],'КВАРТИРА'));
+    check(!str_contains($manualMail['body'],'Квартира'));
     $preference=$minimal;$preference['category']='2k';$preference['requestKind']='full';
     $preferenceMail=DomLead\message($preference,'20261031-0000000000000000',$stamp);
-    check(str_contains($preferenceMail['body'],'Интересующая категория: 2 спальни') && str_contains($preferenceMail['body'],'Полная оплата: актуальный прайс и условия.') && !str_contains($preferenceMail['body'],'КВАРТИРА'));
+    check(str_contains($preferenceMail['body'],'Интересующая категория: 2 спальни') && str_contains($preferenceMail['body'],'Полная оплата: актуальный прайс и условия.') && !str_contains($preferenceMail['body'],'Квартира'));
     $otherLot=DomLead\validate(json_encode(array_replace($payload,['lotId'=>'22936','lotPrice'=>7501082]),JSON_THROW_ON_ERROR));
     check(str_contains(DomLead\message($otherLot,'20261031-0000000000000000',$stamp)['body'],'Площадь: 28,9 м²'));
     echo 'PASS PHP '.PHP_VERSION.'; '.$checks.' contract assertions; fake mail only; no visitor data logged'.PHP_EOL;

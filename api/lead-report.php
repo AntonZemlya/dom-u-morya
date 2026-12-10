@@ -25,8 +25,9 @@ try {
     }
     $sk = $home.'/.sadovye-kvartaly/private';
     $yu = $home.'/.zhk-u';
-    $paths = ['dom-u-morya' => $state, 'sadovye-kvartaly' => $sk, 'zhk-u' => $yu.'/state'];
-    $controlRoots = ['sadovye-kvartaly' => $sk, 'zhk-u' => $yu];
+    $gardarika = $home.'/.gardarika-club/private';
+    $paths = ['dom-u-morya' => $state, 'sadovye-kvartaly' => $sk, 'zhk-u' => $yu.'/state', 'gardarika-club' => $gardarika];
+    $controlRoots = ['sadovye-kvartaly' => $sk, 'zhk-u' => $yu, 'gardarika-club' => $gardarika];
     $db = \SiteLeads\privateDatabase($state.'/lead-report.sqlite3');
     $lockfile = $state.'/lead-report.lock';
     $lock = is_link($lockfile) ? false : fopen($lockfile, 'c');
@@ -65,7 +66,7 @@ try {
         return $results;
     });
     $bcc = $cfg['MAIL_BCC'] ?? '';
-    foreach ([$sk, $yu] as $private) {
+    foreach ([$sk, $yu, $gardarika] as $private) {
         $file = $private.'/config.php';
         if (!is_file($file) || is_link($file) || (fileperms($file) & 0077) !== 0) {
             throw new \RuntimeException('bcc_unconfirmed');

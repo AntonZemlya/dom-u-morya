@@ -83,6 +83,26 @@ def reviewed_publisher_scope(commit, package_sha):
     raise RuntimeError('Publisher runtime migration requires the exact reviewed commit and archive')
 
 
+def reviewed_reporting_overlay(before, current, previous_package, package_sha):
+    # Gardarika launch (House PR #52) installed these exact shared report files.
+    # Keep the historical receipt intact and require full HTTP verification.
+    if (previous_package, package_sha) != (PUBLISHER_CONSENT_PACKAGE, PUBLISHER_PRESENTATION_PACKAGE):
+        return False
+    pairs = {
+        'api/lead-report.php': ('09a868d5ccabaf08f70972bf1d770defad94c8458796deb9416fc3d72482d8f4', 'c570608d24433f9dac3a86919f348a807a947fb499321b9ab15ff19af488d6dc', 3797),
+        'api/lead-reporting.php': ('ea1328c1297a77b081134b924e7186702069758c2c97947ab118470ca9c2958d', '07751d2d690051879d748388b667241f0d016beba6ea846408e41c58e41ff45b', 14452),
+    }
+    normalized = json.loads(json.dumps(current))
+    for name, (old_sha, new_sha, size) in pairs.items():
+        old = before.get('public', {}).get(name, {})
+        new = current.get('public', {}).get(name, {})
+        if (old.get('sha256') != old_sha or new.get('sha256') != new_sha or new.get('size') != size
+            or any(old.get(k) != new.get(k) for k in ('mode', 'uid', 'gid'))):
+            return False
+        normalized['public'][name] = old
+    return normalized == before
+
+
 def ui_path(name):
     # privacy/privacy.js manages consent and analytics activation.
     return (name in HTTP_CRITICAL_FILES or name in ('styles.css', 'content-model.js', 'privacy/privacy.css')
@@ -511,15 +531,19 @@ class Manager:
             result['publisher_runtime_migration'] = catalog
         return result
 
-    def verification_scope(self, baseline, changes, migration):
+    def verification_scope(self, baseline, changes, migration, package_sha=None):
         if not (self.root / 'current.json').exists():
             return dict(profile='full', reason='no_current_receipt')
         pointer = json.loads(regular(self.root / 'current.json'))
         run = self.run(pointer['release_id'])
         self.verify_record(run)
         receipt = self.receipt(run)
-        ensure(receipt['phase'] == 'verified' and receipt['package_sha256'] == pointer['package_sha256']
-               and receipt['after'] == baseline, 'Current verified baseline has drifted: STOP')
+        ensure(receipt['phase'] == 'verified' and receipt['package_sha256'] == pointer['package_sha256'],
+               'Current verified baseline has drifted: STOP')
+        if receipt['after'] != baseline:
+            ensure(reviewed_reporting_overlay(receipt['after'], baseline, receipt['package_sha256'], package_sha),
+                   'Current verified baseline has drifted: STOP')
+            return dict(profile='full', reason='reviewed_gardarika_reporting_overlay')
         if migration or not changes or any(
             not ui_path(change['path']) or change['action'] == 'delete'
             or (change['action'] == 'add' and
@@ -584,7 +608,7 @@ class Manager:
                   policy_sha256=digest(self.policy), inventory_sha256=digest(before['inventory']),
                   apache_policy_migration=migration,
                   quota_evidence_sha256=digest(self.policy.get('quota_evidence', {})),
-                  http_verification=self.verification_scope(before['snapshot'], changes, migration))
+                  http_verification=self.verification_scope(before['snapshot'], changes, migration, package_sha))
         if publisher_runtime:
             plan['publisher_runtime_migration'] = before['publisher_runtime_migration']
         plan['sha256']=digest(plan)

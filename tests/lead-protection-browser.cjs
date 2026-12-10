@@ -5,8 +5,8 @@ const {chromium, devices} = require('playwright');
 const [site, origin, host, ...modes] = process.argv.slice(2);
 const selectors = {
   house: {form:'#request-form', name:'#name-input', phone:'#phone-input', consent:'#consent-input', send:'#submit-btn', pending:'#form-status', error:'#form-status'},
-  garden: {open:'footer [data-contact]', form:'.rq-form', name:'#rq-name', phone:'#rq-phone', consent:'#rq-consent', send:'#rq-submit', pending:'#rq-receipt', error:'#rq-submit-error'},
-  yu: {open:'.yu-header-apply', form:'.yc-form', name:'#yc-name', phone:'#yc-phone', consent:'#yc-consent', send:'.yc-form .yc-submit', pending:'.yc-success p', error:'.yc-status'}
+  garden: {open:'footer [data-contact]', form:'.rq-form', name:'#rq-name', phone:'#rq-phone', consent:'#rq-consent', send:'#rq-submit', pending:'.rq-success h3', error:'#rq-submit-error'},
+  yu: {open:'.yu-header-apply', form:'.yc-form', name:'#yc-name', phone:'#yc-phone', consent:'#yc-consent', send:'.yc-form .yc-submit', pending:'.yc-success-title', error:'.yc-status'}
 }[site];
 
 async function scenario(browser, mode) {

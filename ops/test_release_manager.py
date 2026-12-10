@@ -1156,4 +1156,96 @@ class Lifecycle(unittest.TestCase):
         with self.assertRaises(RuntimeError):self.plan()
 
 
+class SMTPMigration(unittest.TestCase):
+    package = Lifecycle.package
+    plan = Lifecycle.plan
+    apply = Lifecycle.apply
+    verified = Lifecycle.verified
+    attest_fixture = Lifecycle.attest_fixture
+
+    def setUp(self):
+        Lifecycle.setUp(self)
+        self.guard = self.catalog_guard
+        (self.doc / '.htaccess').write_bytes(self.guard)
+        self.runtime_data['manifest.json'] = c.canonical(dict(
+            identity=self.identity, version='7.1.1', files={n:c.sha(b) for n,b in self.runtime_data.items()
+                                                        if n != 'manifest.json'}))
+        (self.private / 'smtp-runtime').chmod(0o700)
+        (self.m.runtime(self.identity) / 'manifest.json').write_bytes(self.runtime_data['manifest.json'])
+        (self.private / 'config.php').write_bytes(
+            b"<?php return ['SMTP_RUNTIME'=>__DIR__.'/smtp-runtime/" + self.identity.encode() +
+            b"','secret'=>'fixture-only'];")
+        self.baseline = self.m.snapshot(self.identity)
+        required = c.CATALOG_RUNTIME_FILES | c.SHARED_FILES | {'index.php'}
+        extra = {name: b'fixture unchanged' for name in required if name not in
+                 {'index.html', 'script.js', 'api/smtp-manifest.php'}}
+        self.verified('smtp-source', extra=extra)
+        self.source = self.m.snapshot(self.identity)
+        self.shared = {'component': {'fixture': True}}
+        self.new_data = {n:('new fixture ' + n).encode() for n in c.RUNTIME_FILES
+                         if n != 'manifest.json'}
+        hashes = {n:c.sha(b) for n,b in self.new_data.items()}
+        self.new_identity = c.sha(json.dumps(hashes,separators=(',',':')).encode())
+        self.new_data['manifest.json'] = c.canonical(dict(
+            identity=self.new_identity, version='7.4.1', files=hashes))
+        public = {name:(self.doc / name).read_bytes() for name in self.source['public']
+                  if name != '.envrc'}
+        public['api/smtp-manifest.php'] = b'<?php /* ' + self.new_identity.encode() + b' */ return [];'
+        files = {'public/' + n:b for n,b in public.items()}
+        files.update({'private/smtp-runtime/' + self.new_identity + '/' + n:b
+                      for n,b in self.new_data.items()})
+        self.candidate = dict(schema=c.V2, origin=c.ORIGIN, commit='f'*40, tree='e'*40,
+                              composer_lock_sha256='d'*64, contracts=c.RELEASE_CONTRACT,
+                              public_allowlist=sorted(public), runtime_identity=self.new_identity,
+                              files={n:c.sha(b) for n,b in files.items()})
+        files['manifest.json'] = c.canonical(self.candidate)
+        self.raw = c.pack(files)
+        self.fake_shared = patch.object(self.m, 'shared_registration', return_value=self.shared)
+        self.fake_readback = patch.object(self.m, 'shared_readback', return_value={})
+        self.fake_qa = patch.object(c, 'validate_qa')
+        for item in (self.fake_shared, self.fake_readback, self.fake_qa):
+            item.start(); self.addCleanup(item.stop)
+
+    def review(self):
+        return self.m.smtp_migration_plan('smtp-security-001', self.raw, c.sha(self.raw), {})
+
+    def tearDown(self):
+        Lifecycle.tearDown(self)
+
+    def test_exact_go_private_migration_noop_and_rollback(self):
+        review = self.review(); plan = review['plan']
+        self.assertEqual(self.m.status('smtp-source')['phase'], 'verified')
+        with self.assertRaisesRegex(RuntimeError, 'Exact owner GO'):
+            self.m.smtp_migration_apply(self.raw, plan, 'wrong')
+        self.assertFalse((self.m.root / 'smtp-migrations').exists())
+        applied = self.m.smtp_migration_apply(self.raw, plan, review['go'])
+        self.assertEqual(applied['status'], 'REGISTERED')
+        self.assertEqual(self.m.status('smtp-source')['phase'], 'verified')
+        self.assertEqual((self.private / 'state/state.json').read_bytes(), b'mutable-current')
+        next_plan = self.m.plan('smtp-followup', self.candidate, c.sha(self.raw), len(self.raw), qa={})
+        self.assertEqual(next_plan['plan']['action'], 'noop')
+        rollback = self.m.smtp_rollback_plan('smtp-security-001')
+        self.assertEqual(self.m.smtp_rollback(rollback['plan'], rollback['go'])['status'], 'ROLLED_BACK')
+        self.assertEqual(self.m.snapshot(self.identity), self.source)
+        self.assertIsNone(self.m.smtp_registration())
+        self.assertEqual((self.private / 'state/state.json').read_bytes(), b'mutable-current')
+
+    def test_interruption_after_config_switch_recovers_with_same_go(self):
+        review = self.review(); plan = review['plan']
+        real_atomic = c.atomic
+        triggered = [False]
+        def interrupt(path, *args, **kwargs):
+            if Path(path) == self.doc / 'api/smtp-manifest.php' and not triggered[0]:
+                triggered[0] = True
+                raise RuntimeError('fixture interruption')
+            return real_atomic(path, *args, **kwargs)
+        with patch.object(c, 'atomic', side_effect=interrupt):
+            with self.assertRaisesRegex(RuntimeError, 'fixture interruption'):
+                self.m.smtp_migration_apply(self.raw, plan, review['go'])
+        self.assertIsNone(self.m.smtp_registration())
+        self.assertEqual(self.m.smtp_migration_apply(self.raw, plan, review['go'])['status'], 'REGISTERED')
+        self.assertEqual(self.m.status('smtp-source')['phase'], 'verified')
+        self.assertEqual((self.private / 'state/state.json').read_bytes(), b'mutable-current')
+
+
 if __name__=='__main__':unittest.main()

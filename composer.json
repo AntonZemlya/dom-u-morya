@@ -5,9 +5,9 @@
   "license": "proprietary",
   "require": {
     "php": "~8.4.0",
-    "ext-openssl": "*",
     "ext-filter": "*",
-    "phpmailer/phpmailer": "7.1.1"
+    "ext-openssl": "*",
+    "phpmailer/phpmailer": "7.4.1"
   },
   "config": {
     "platform": {"php": "8.4.0"},

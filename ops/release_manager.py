@@ -383,6 +383,34 @@ def main():
     if a.group=='release' and a.command=='build':result=build(a.commit,Path(a.output or ROOT/'.release-output/universal'))
     elif a.group=='release' and a.command=='qa':
         result=local_qa(a.commit,Path(a.output or ROOT/'.release-output/qa'))
+    elif a.group=='release' and a.command in ('smtp-plan', 'smtp-apply'):
+        ensure(a.archive and a.sha and a.qa, 'SMTP migration requires --archive --sha --qa')
+        raw=Path(a.archive).read_bytes();manifest,_=verify_package(raw,a.sha)
+        ensure(manifest['schema']==V2, 'SMTP migration requires v2 package')
+        qa=read_qa(a.qa,manifest,a.sha)
+        if a.command=='smtp-plan':
+            ensure(a.release_id, 'SMTP migration requires --release-id')
+            result=remote('smtp-plan',policy,release_id=a.release_id,
+                          payload=base64.b64encode(raw).decode(),package_sha256=a.sha,qa=qa)
+            result['http']=http_preflight(result['plan']['snapshot'],require_live=bool(result['plan']['catalog']))
+        else:
+            ensure(a.plan and a.go, 'SMTP migration requires reviewed --plan and exact --go')
+            plan=load(a.plan)['plan'];check_plan(plan,'smtp-migrate',a.go,policy)
+            ensure(plan['schema']=='dom-smtp-plan/v1' and plan['qa']==qa
+                   and plan['package_sha256']==a.sha, 'SMTP plan/package/QA mismatch')
+            http_preflight(plan['snapshot'],require_live=bool(plan['catalog']))
+            result=remote('smtp-apply',policy,payload=base64.b64encode(raw).decode(),plan=plan,go=a.go)
+    elif a.group=='release' and a.command=='smtp-status':
+        ensure(a.release_id, 'SMTP migration status requires --release-id')
+        result=remote('smtp-status',policy,release_id=a.release_id)
+    elif a.group=='release' and a.command=='smtp-rollback':
+        if not a.go:
+            ensure(a.release_id, 'SMTP rollback plan requires --release-id')
+            result=remote('smtp-rollback-plan',policy,release_id=a.release_id)
+        else:
+            ensure(a.plan, 'SMTP rollback requires reviewed --plan and exact --go')
+            plan=load(a.plan)['plan'];check_plan(plan,'smtp-rollback',a.go,policy)
+            result=remote('smtp-rollback',policy,plan=plan,go=a.go)
     elif a.group=='release' and (a.command in ('preflight','plan','apply') or (a.command=='verify' and not a.plan)):
         ensure(a.archive and a.sha,'--archive and exact --sha required')
         raw=Path(a.archive).read_bytes();manifest,_=verify_package(raw,a.sha)

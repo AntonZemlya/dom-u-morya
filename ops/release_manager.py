@@ -87,8 +87,9 @@ def remote(operation, policy, **kwargs):
         response=json.loads(result.stdout)
     except (ValueError, UnicodeDecodeError):
         raise RuntimeError('Invalid SSH worker response or outcome unknown: STOP; inspect status, never automatically replay') from None
-    ensure(isinstance(response,dict), 'Invalid SSH worker response: STOP; inspect status, never automatically replay')
-    if 'operation_error' in response:
+    ensure(isinstance(response,dict) or (response is None and operation=='http-checkpoint'),
+           'Invalid SSH worker response: STOP; inspect status, never automatically replay')
+    if isinstance(response,dict) and 'operation_error' in response:
         raise RuntimeError(response['operation_error'])
     return response
 

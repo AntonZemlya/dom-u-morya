@@ -1516,6 +1516,13 @@ class RemoteTransport(unittest.TestCase):
                 self.assertNotIn('fixture private', str(caught.exception))
                 self.assertEqual(run.call_count, 1)
 
+    def test_null_response_is_valid_only_for_http_checkpoint(self):
+        outcome = subprocess.CompletedProcess(['ssh'], 0, b'null\n', b'')
+        with patch.object(cli.subprocess, 'run', return_value=outcome):
+            self.assertIsNone(cli.remote('http-checkpoint', {'fixture': True}))
+            with self.assertRaisesRegex(RuntimeError, 'Invalid SSH worker response'):
+                cli.remote('status', {'fixture': True})
+
     def test_worker_operation_error_remains_an_error(self):
         outcome = subprocess.CompletedProcess(['ssh'], 0,
                     c.canonical({'operation_error': 'Exact owner GO required'}), b'')

@@ -989,7 +989,11 @@ async function handleSubmit(){
       }[result.error] || messages[response.status] || 'Запрос не принят. Позвоните или напишите агентству.';
       throw new Error('rejected');
     }
-    status.textContent = 'Заявка принята';
+    status.textContent = '';
+    status.hidden = true;
+    document.getElementById('request-form').hidden = true;
+    document.getElementById('request-success').hidden = false;
+    document.getElementById('request-success').scrollIntoView({block:'center',behavior:'instant'});
     if(!result.duplicate && !attempt.analyticsEmitted){attempt.analyticsEmitted=true;document.dispatchEvent(new Event('dom:lead-accepted'));}
     state.consent = false;
     state.blurred.consent = false; // The post-success reset must not show a new consent error.
@@ -1001,11 +1005,20 @@ async function handleSubmit(){
   } finally {
     state.formBusy = false;
     updateForm();
-    status.focus();
+    (document.getElementById('request-success').hidden ? status : document.getElementById('received-title')).focus({preventScroll:true});
   }
 }
 function bindFormEvents(){
   const form = document.getElementById('request-form');
+  document.querySelectorAll('[data-received-close]').forEach(button => button.addEventListener('click', () => {
+    document.getElementById('request-success').hidden = true;
+    form.hidden = false;
+    ['name-input','phone-input','email-input'].forEach(id => { const input = document.getElementById(id); if (input) input.value = ''; });
+    document.getElementById('consent-input').checked = false;
+    state.name = ''; state.phone = ''; state.email = ''; state.consent = false; state.blurred = {}; state.formAttempt = null;
+    document.getElementById('form-status').hidden = true;
+    updateForm(); document.getElementById('name-input').focus({preventScroll:true});
+  }));
   form.addEventListener('input', e => {
     if (e.target.id === 'name-input') { state.name = e.target.value; updateForm(); }
     else if (e.target.id === 'phone-input') { handlePhoneInput(e); }

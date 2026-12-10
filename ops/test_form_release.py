@@ -1,10 +1,10 @@
 """FORM-004 real Apache/TLS/CGI release lifecycle; external DNS/SSH blocked by fixture."""
-import gzip
 import base64
 import contextlib
 import io
 import json
-from pathlib import Path
+import shutil
+import subprocess
 import tarfile
 import sys
 from unittest.mock import patch
@@ -17,13 +17,24 @@ class Release(E2E):
     # Inherit only fixture setup/cleanup, not the historical GO A test cases.
     def setUp(self):
         super().setUp();self.configure(cgi=True)
-        # The archived form package only replaces form files. Its untouched fixture
-        # must include the dependency used by the current lead core.
-        (self.doc/'api/catalog-view.php').write_bytes((ROOT/'api/catalog-view.php').read_bytes())
         self.worker=remote.Worker(str(self.home),PHP)
         self.baseline=self.worker.snapshot()
-        baseline=json.loads(cli.BASELINE.read_text())
-        raw,m=cli.package('a'*40,baseline)
+        # The historical form checker expects the original consent and readiness
+        # response. Build a disposable FORM-004 candidate from that revision.
+        source = self.home/'form-004-source'
+        revision = '5b44539ed0505439079e63eeebb6003502838982'
+        for name in remote.PUBLIC:
+            path = source/'dist'/name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(subprocess.check_output(['git', 'show', revision+':'+name], cwd=ROOT))
+        for name in remote.CONTROL + ['composer.lock']:
+            path = source/name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(ROOT/name, path)
+        shutil.copytree(ROOT/'.release-output/smtp-runtime', source/'.release-output/smtp-runtime')
+        baseline = {'public': {name: {'sha256': '0'*64} for name in remote.PUBLIC}}
+        with patch.object(cli, 'ROOT', source):
+            raw, m = cli.package('a'*40, baseline)
         _,self.files=remote.unpack(raw,remote.sha(raw));m['baseline']=self.baseline
         self.payload=self.pack(m,self.files);self.digest=remote.sha(self.payload)
         self.manifest=m;self.go=remote.go_line(m,self.digest)

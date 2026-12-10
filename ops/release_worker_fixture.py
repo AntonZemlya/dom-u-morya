@@ -349,6 +349,49 @@ def run(home, php, output=None):
     assert sql('SELECT id FROM requests') == b'1'
     assert sql('SELECT id FROM delivery_queue') == b'1'
     assert request('status')['phase'] == 'verified'
+
+    def smtp_new_plan(migration_id):
+        return request('smtp-plan', release_id=migration_id,
+                       payload=base64.b64encode(smtp_raw).decode(),
+                       package_sha256=smtp_sha, qa=smtp_qa)
+    def smtp_apply_review(review):
+        return request('smtp-apply', payload=base64.b64encode(smtp_raw).decode(),
+                       plan=review['plan'], go=review['go'])
+    # Forward interruption leaves no active registration. RPM can legitimately
+    # advance before the operator returns; only a newly approved recovery may proceed.
+    forward = smtp_new_plan('smtp-recover-forward')
+    child_cut(lambda: interrupt_smtp_manifest(lambda: smtp_apply_review(forward)))
+    update_catalog(800)
+    expect_stop('Catalog or shared component changed', lambda: smtp_apply_review(forward))
+    assert manager.smtp_registration() is None
+    recovery = request('smtp-rollback-plan', release_id='smtp-recover-forward')
+    assert recovery['plan']['transition'] == 'config_switched'
+    latest = manager.catalog_state()
+    assert request('smtp-rollback', **recovery)['status'] == 'ROLLED_BACK'
+    assert manager.catalog_state() == latest
+    # A rollback can also be interrupted before its second file rename. A fresh
+    # recovery plan supersedes, and archives, the stale plan without restoring RPM.
+    forward = smtp_new_plan('smtp-recover-rollback')
+    smtp_apply_review(forward)
+    first_rollback = request('smtp-rollback-plan', release_id='smtp-recover-rollback')
+    child_cut(lambda: interrupt_smtp_manifest(lambda: request('smtp-rollback', **first_rollback)))
+    update_catalog(900)
+    expect_stop('Catalog changed during SMTP rollback', lambda: request('smtp-rollback', **first_rollback))
+    recovery = request('smtp-rollback-plan', release_id='smtp-recover-rollback')
+    assert recovery['plan']['transition'] == 'rollback_config_restored'
+    assert recovery['go'] != first_rollback['go']
+    latest = manager.catalog_state()
+    assert request('smtp-rollback', **recovery)['status'] == 'ROLLED_BACK'
+    assert manager.catalog_state() == latest
+    history = manager.root/'smtp-migrations'/'smtp-recover-rollback'/'rollback-plans'
+    assert json.loads((history/(first_rollback['plan']['sha256']+'.json')).read_bytes()) == first_rollback['plan']
+    assert json.loads((history/(recovery['plan']['sha256']+'.json')).read_bytes()) == recovery['plan']
+    assert (manager.private/'config.php').read_bytes() == fixture_config
+    assert all((doc/name).read_bytes() == smtp_shared[name] for name in core.SHARED_FILES)
+    assert (manager.private/'telegram-relay-queue.json').read_bytes() == b'{"queued":[1,2]}'
+    assert sql('SELECT id FROM requests') == b'1'
+    assert sql('SELECT id FROM delivery_queue') == b'1'
+    assert request('status')['phase'] == 'verified'
     if output:
         evidence = dict(synthetic=True, plan={k: review['plan'][k] for k in (
             'schema', 'release_id', 'commit', 'tree', 'package_sha256', 'manifest_sha256', 'catalog', 'shared',
@@ -370,4 +413,5 @@ if __name__ == '__main__':
                                      'smtp-prepare-interrupt', 'smtp-switch-interrupt', 'smtp-noop',
                                      'smtp-shared-adoption', 'smtp-rollback-rpm-race',
                                      'smtp-rollback-interrupt', 'smtp-rollback-preserves-state',
-                                     'smtp-replay-rejected'])))
+                                     'smtp-replay-rejected', 'smtp-recovery-forward-after-rpm',
+                                     'smtp-recovery-rollback-after-rpm'])))

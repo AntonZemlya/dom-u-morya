@@ -1397,4 +1397,68 @@ class SMTPMigration(unittest.TestCase):
         self.assertEqual((self.private / 'state/state.json').read_bytes(), b'mutable-current')
 
 
+    def recovery_catalog(self):
+        rpm = self.private / 'catalog-sync-v1'
+        rpm.mkdir(mode=0o700); (rpm / 'snapshots').mkdir(mode=0o700)
+        c.atomic(rpm / 'sync.lock', b'')
+        def publish(price):
+            data = c.canonical(dict(schema=1, lots=[dict(id='fixture', price_rub=price)]))
+            active = c.sha(data)
+            c.atomic(rpm / 'snapshots' / (active + '.json'), data)
+            c.atomic(rpm / 'state.json', c.canonical(dict(schema=1, active=active,
+                                                        publisher_owner='publisher')))
+        publish(100)
+        return publish
+
+    def test_fresh_recovery_plan_after_forward_interruption_and_rpm_advance(self):
+        publish = self.recovery_catalog()
+        review = self.review()
+        self.cut_manifest_replace(lambda: self.m.smtp_migration_apply(
+            self.raw, review['plan'], review['go']))
+        publish(200)
+        latest = self.m.catalog_state()
+        with self.assertRaisesRegex(RuntimeError, 'Catalog or shared component changed'):
+            self.m.smtp_migration_apply(self.raw, review['plan'], review['go'])
+        self.assertIsNone(self.m.smtp_registration())
+        recovery, calls, checks = self.invoke_cli('smtp-rollback-plan')
+        self.assertEqual(recovery['plan']['transition'], 'config_switched')
+        self.assertIsNone(recovery['plan']['registration_sha256'])
+        self.assertEqual(recovery['plan']['catalog'], latest)
+        with self.assertRaisesRegex(RuntimeError, 'Exact owner GO'):
+            self.m.smtp_rollback(recovery['plan'], review['go'])
+        self.assertEqual(self.m.smtp_rollback(recovery['plan'], recovery['go'])['status'], 'ROLLED_BACK')
+        self.assertEqual(self.m.catalog_state(), latest)
+        self.assertEqual(self.m.snapshot(self.identity), self.source)
+        self.assertEqual((self.private / 'state/state.json').read_bytes(), b'mutable-current')
+
+    def test_fresh_recovery_plan_after_rollback_interruption_and_rpm_advance(self):
+        publish = self.recovery_catalog()
+        review = self.review()
+        self.m.smtp_migration_apply(self.raw, review['plan'], review['go'])
+        rollback = self.m.smtp_rollback_plan('smtp-security-001')
+        self.cut_manifest_replace(lambda: self.m.smtp_rollback(rollback['plan'], rollback['go']))
+        publish(200)
+        latest = self.m.catalog_state()
+        with self.assertRaisesRegex(RuntimeError, 'Catalog changed during SMTP rollback'):
+            self.m.smtp_rollback(rollback['plan'], rollback['go'])
+        for name in c.SHARED_FILES:
+            c.atomic(self.doc / name, b'latest registered shared report', 0o644)
+        self.shared['component'] = {'fixture': 'latest registered shared report'}
+        recovery, calls, checks = self.invoke_cli('smtp-rollback-plan')
+        self.assertEqual(recovery['plan']['transition'], 'rollback_config_restored')
+        self.assertNotEqual(recovery['plan']['sha256'], rollback['plan']['sha256'])
+        self.assertEqual(self.m.smtp_rollback(recovery['plan'], recovery['go'])['status'], 'ROLLED_BACK')
+        history = self.m.root / 'smtp-migrations' / 'smtp-security-001' / 'rollback-plans'
+        self.assertEqual(json.loads((history / (rollback['plan']['sha256'] + '.json')).read_bytes()),
+                         rollback['plan'])
+        self.assertEqual(json.loads((history / (recovery['plan']['sha256'] + '.json')).read_bytes()),
+                         recovery['plan'])
+        self.assertEqual(self.m.catalog_state(), latest)
+        self.assertEqual((self.private / 'config.php').read_bytes(),
+                         (self.m.root / 'smtp-migrations' / 'smtp-security-001' / 'old-config.php').read_bytes())
+        self.assertTrue(all((self.doc / name).read_bytes() == b'latest registered shared report'
+                            for name in c.SHARED_FILES))
+        self.assertEqual((self.private / 'state/state.json').read_bytes(), b'mutable-current')
+
+
 if __name__=='__main__':unittest.main()

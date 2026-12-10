@@ -715,6 +715,26 @@ class Lifecycle(unittest.TestCase):
             self.assertEqual(self.catalog_bytes(), latest)
             self.assertEqual((self.doc/'privacy.html').read_bytes(), public['privacy.html'])
 
+    def test_reporting_overlay_accepts_only_exact_reviewed_pair_and_files(self):
+        before = {'public': {}, 'config': {'sha256': 'protected'}}
+        current = copy.deepcopy(before)
+        rows = [
+            ('api/lead-report.php', '09a868d5ccabaf08f70972bf1d770defad94c8458796deb9416fc3d72482d8f4', 'c570608d24433f9dac3a86919f348a807a947fb499321b9ab15ff19af488d6dc', 3797),
+            ('api/lead-reporting.php', 'ea1328c1297a77b081134b924e7186702069758c2c97947ab118470ca9c2958d', '07751d2d690051879d748388b667241f0d016beba6ea846408e41c58e41ff45b', 14452)]
+        for name, old, new, size in rows:
+            before['public'][name] = dict(sha256=old, size=1, mode=420, uid=1, gid=1, mtime_ns=1)
+            current['public'][name] = dict(sha256=new, size=size, mode=420, uid=1, gid=1, mtime_ns=2)
+        args = (c.PUBLISHER_CONSENT_PACKAGE, c.PUBLISHER_PRESENTATION_PACKAGE)
+        self.assertTrue(c.reviewed_reporting_overlay(before, current, *args))
+        self.assertFalse(c.reviewed_reporting_overlay(before, current, args[0], 'e'*64))
+        for key in ('sha256', 'mode', 'uid', 'size'):
+            changed = copy.deepcopy(current); changed['public'][rows[0][0]][key] = 'wrong'
+            self.assertFalse(c.reviewed_reporting_overlay(before, changed, *args))
+        changed = copy.deepcopy(current); changed['config']['sha256'] = 'wrong'
+        self.assertFalse(c.reviewed_reporting_overlay(before, changed, *args))
+        changed = copy.deepcopy(current); changed['public']['unexpected'] = {}
+        self.assertFalse(c.reviewed_reporting_overlay(before, changed, *args))
+
     def test_reviewed_presentation_package_preserves_catalog_and_legal(self):
         self.publisher_migration()
         public = {name: (self.doc/name).read_bytes() for name in c.CATALOG_RUNTIME_FILES | c.PUBLISHER_RUNTIME_LEGAL}

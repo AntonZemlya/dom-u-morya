@@ -4,6 +4,7 @@ import argparse
 import base64
 import json
 import os
+import shutil
 import re
 from pathlib import Path
 import shlex
@@ -16,7 +17,8 @@ from urllib.parse import quote
 from release_core import (DOMAIN, ORIGIN, RUNTIME_FILES, check_plan, canonical, digest,
                           ensure, pack, regular, sha, verify_package, check_export_go, export_destination, certificate_sha256, validate_id,
                           APPROVED_HTACCESS_SHA256, CATALOG_HTACCESS_SHA256, HTTP_CRITICAL_FILES,
-                          http_files, http_profile, ui_path)
+                          http_files, http_profile, ui_path, V2, QA_CHECKS,
+                          SHARED_COMPONENT, SHARED_FILES, validate_qa)
 from release_http import ConnectionFailure, HTTPClient, TransportFailure
 import url_matrix
 
@@ -52,15 +54,19 @@ def build(commit, output):
             "import {RELEASE_FILES} from './scripts/release-files.mjs';console.log(JSON.stringify([...RELEASE_FILES,'robots.txt','sitemap.xml'].sort()))"],cwd=source))
         files={'public/'+n:regular(source/'dist'/n) for n in allowlist}
         files.update({'private/smtp-runtime/'+identity+'/'+n:regular(source/'.release-output/smtp-runtime'/identity/n) for n in RUNTIME_FILES})
-        manifest=dict(schema='dom-release/v1',commit=commit,origin=ORIGIN,public_allowlist=allowlist,runtime_identity=identity,
+        contracts = load(source/'ops/release-contract.json')
+        manifest=dict(schema=V2,commit=commit,tree=git('rev-parse',commit+'^{tree}'),origin=ORIGIN,
+                      public_allowlist=allowlist,runtime_identity=identity,contracts=contracts,
                       composer_lock_sha256=sha(regular(source/'composer.lock')),files={n:sha(b) for n,b in sorted(files.items())})
         files['manifest.json']=canonical(manifest);raw=pack(files,{n:0o644 if n.startswith('public/') else 0o600 for n in files})
         ensure(raw==pack(files,{n:0o644 if n.startswith('public/') else 0o600 for n in files}), 'Non-deterministic archive')
         verify_package(raw,sha(raw))
         output=output.resolve();output.mkdir(parents=True,exist_ok=True,mode=0o700)
         target=output/(commit+'.tar.gz');target.write_bytes(raw);target.chmod(0o600)
-        (output/'package.json').write_bytes(canonical(dict(commit=commit,sha256=sha(raw),bytes=len(raw),archive=str(target))))
-        return dict(commit=commit,sha256=sha(raw),bytes=len(raw),archive=str(target),public_files=len(allowlist))
+        result = dict(commit=commit,tree=manifest['tree'],sha256=sha(raw),manifest_sha256=digest(manifest),
+                      bytes=len(raw),archive=str(target),public_files=len(allowlist))
+        (output/'package.json').write_bytes(canonical(result))
+        return result
 
 
 def remote(operation, policy, **kwargs):
@@ -69,16 +75,15 @@ def remote(operation, policy, **kwargs):
     source = ("import base64,json,sys\nexec(compile(base64.b64decode('" + code +
               "'),'dom-release-core','exec'))\nrequest=json.load(sys.stdin)\n"
               "try: result=dispatch(request)\n"
-              "except RuntimeError as error:\n"
-              " if request['operation'] not in ('http-state','http-checkpoint','attest'): raise\n"
-              " result={'http_operation_error':str(error)}\nprint(json.dumps(result))")
+              "except RuntimeError as error: result={'operation_error':str(error)}\n"
+              "print(json.dumps(result))")
     command='python3 -B -c '+shlex.quote(source)
     result=subprocess.run(['ssh','-o','BatchMode=yes','-o','StrictHostKeyChecking=yes','-o','ConnectTimeout=15',HOST,command],
                           input=canonical(request),stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=600)
     ensure(result.returncode==0, 'SSH operation failed or outcome unknown: STOP; inspect status, never automatically replay')
     response = json.loads(result.stdout)
-    if isinstance(response, dict) and 'http_operation_error' in response:
-        raise RuntimeError(response['http_operation_error'])
+    if isinstance(response, dict) and 'operation_error' in response:
+        raise RuntimeError(response['operation_error'])
     return response
 
 
@@ -156,7 +161,7 @@ def http_verify(manifest, package_sha, *, plan=None, state=None, client=None, re
     redirects = None
     matrix_cases = 0
     policy = manifest['files'].get('public/.htaccess')
-    require_live = require_live or 'publisher_runtime_migration' in plan
+    require_live = require_live or bool(plan.get('catalog')) or 'publisher_runtime_migration' in plan
     catalog_snapshot = None
     approved_policy = policy in (APPROVED_HTACCESS_SHA256, CATALOG_HTACCESS_SHA256)
     baseline = plan['http_verification']['baseline'] if profile == 'compact' else None
@@ -226,6 +231,8 @@ def http_preflight(snapshot, *, require_live=False):
 
 def finish_release_http(policy, manifest, plan, go, output=None):
     state = remote('http-state', policy, plan=plan, go=go)
+    if state['phase'] == 'verified':
+        return dict(phase='verified', release_id=plan['release_id'], http=state['http'])
     try:
         evidence = http_verify(manifest, plan['package_sha256'], plan=plan, state=state)
     except HTTPVerificationError as error:
@@ -251,6 +258,95 @@ def finish_release_http(policy, manifest, plan, go, output=None):
 
 def load(path):
     return json.loads(Path(path).read_text())
+
+
+def component_at(commit):
+    commit = git('rev-parse', commit+'^{commit}')
+    descriptor = 'ops/release-contract.json'
+    if git_object_exists(commit+':'+descriptor):
+        contracts = json.loads(git('show', commit+':'+descriptor))
+        ensure(contracts['shared'].get(SHARED_COMPONENT) == sorted(SHARED_FILES),
+               'Shared component uses a different release contract')
+    files = {}
+    for name in sorted(SHARED_FILES):
+        data = subprocess.check_output(['git', 'show', commit+':'+name], cwd=ROOT)
+        files[name] = dict(sha256=sha(data), size=len(data))
+    return dict(schema='dom-component/v1', component=SHARED_COMPONENT, commit=commit,
+                tree=git('rev-parse', commit+'^{tree}'), files=files)
+
+
+def git_object_exists(ref):
+    return subprocess.run(['git', 'cat-file', '-e', ref], cwd=ROOT, stderr=subprocess.DEVNULL).returncode == 0
+
+
+def ci_evidence(directory, mode):
+    report_path = directory/'report.json'
+    report = load(report_path)
+    checks = report['checks']
+    expected = QA_CHECKS['fast'] | QA_CHECKS[mode]
+    ensure(report['mode'] == mode and report['complete'] is True and report['status'] == 'PASS'
+           and len(checks) == len(expected) and {c['id'] for c in checks} == expected
+           and all(c['required'] is True and c['status'] == 'PASS' for c in checks),
+           'Local CI report is incomplete: '+mode)
+    return dict(status='PASS', sha256=sha(regular(report_path)),
+                logs={name: sha(regular(directory/(name+'.log'))) for name in sorted(expected)})
+
+
+def worker_evidence(directory):
+    report_path = directory/'worker.log'
+    report = load(report_path)
+    ensure(report.get('status') == 'PASS', 'Target worker lifecycle is incomplete')
+    return dict(status='PASS', sha256=sha(regular(report_path)), python=report['python'], php=report['php'])
+
+
+def local_qa(commit, output):
+    # The test runner and the reproducible build must use the exact same checkout.
+    output = output.resolve()
+    commit = git('rev-parse', commit+'^{commit}')
+    ensure(commit == git('rev-parse', 'HEAD') and not git('status', '--porcelain', '--untracked-files=all'),
+           'Run local QA on the clean checkout of the exact candidate commit')
+    target_python = os.environ.get('RELEASE_PYTHON36_BIN')
+    php = os.environ.get('PHP84_BIN', 'php')
+    ensure(target_python, 'Set RELEASE_PYTHON36_BIN to the Python 3.6 interpreter')
+    output.mkdir(parents=True, exist_ok=True, mode=0o700)
+    # A failed rerun must never leave a previous PASS at this path.
+    report_path = output/'qa.json'
+    if report_path.exists():
+        report_path.unlink()
+    runs = {}
+    for mode in ('fast', 'full'):
+        subprocess.run(['npm', 'run', 'ci:'+mode], cwd=ROOT, check=True, stdout=sys.stderr)
+        source = ROOT/'.test-output/ci'/mode
+        evidence = output/mode
+        evidence.mkdir(exist_ok=True, mode=0o700)
+        for name in ['report.json'] + [check+'.log' for check in sorted(QA_CHECKS['fast'] | QA_CHECKS[mode])]:
+            shutil.copyfile(source/name, evidence/name)
+        runs[mode] = ci_evidence(evidence, mode)
+    worker = subprocess.check_output([target_python, '-B', 'ops/release_worker_fixture.py', php], cwd=ROOT)
+    (output/'worker.log').write_bytes(worker)
+    runs['worker'] = worker_evidence(output)
+    ensure(git('rev-parse', 'HEAD') == commit, 'Checkout advanced during local QA')
+    package = build(commit, output)
+    with tempfile.TemporaryDirectory() as temporary:
+        rebuilt = build(commit, Path(temporary))
+    manifest, _ = verify_package(regular(Path(package['archive'])), package['sha256'])
+    qa = dict(schema='dom-qa/v1', method='local', commit=commit, tree=package['tree'],
+              package_sha256=package['sha256'], manifest_sha256=package['manifest_sha256'],
+              rebuild_sha256=rebuilt['sha256'], runs=runs)
+    validate_qa(qa, manifest, package['sha256'])
+    report_path.write_bytes(canonical(qa))
+    return dict(package, qa=str(report_path), qa_sha256=digest(qa))
+
+
+def read_qa(path, manifest, package_sha):
+    ensure(path, '--qa required (run release qa on the exact candidate first)')
+    path = Path(path).resolve()
+    qa = load(path)
+    validate_qa(qa, manifest, package_sha)
+    runs = {mode: ci_evidence(path.parent/mode, mode) for mode in ('fast', 'full')}
+    runs['worker'] = worker_evidence(path.parent)
+    ensure(runs == qa['runs'], 'Local QA report or log SHA mismatch')
+    return qa
 
 
 def export_command(policy, release_id, backup_sha, certificate, output, plan, go):
@@ -279,48 +375,45 @@ def main():
     p.add_argument('--release-id');p.add_argument('--plan');p.add_argument('--output');p.add_argument('--go')
     p.add_argument('--policy',default=str(ROOT/'ops/release-policy.json'));p.add_argument('--quota-evidence')
     p.add_argument('--dry-run',action='store_true');p.add_argument('--certificate');p.add_argument('--destination')
-    p.add_argument('--publisher-runtime-migration', action='store_true',
-                   help='review an exact pinned archive on the live publisher baseline')
+    p.add_argument('--qa')
     a=p.parse_args();policy=load(a.policy)
-    ensure(not a.publisher_runtime_migration or (a.group == 'release' and a.command in ('preflight','plan')),
-           '--publisher-runtime-migration is only for preflight and plan; apply uses the approved plan')
-    scope = {'publisher_runtime': True} if a.publisher_runtime_migration else {}
     ensure(policy['keep_verified']>=2 and policy['protect_days']>=0 and policy['reserve_bytes']>=0
            and policy.get('quota_mode','required') in ('required','operator_managed'),'Unsafe retention policy')
     if a.quota_evidence:policy['quota_evidence']=load(a.quota_evidence)
     if a.group=='release' and a.command=='build':result=build(a.commit,Path(a.output or ROOT/'.release-output/universal'))
-    elif a.group=='release' and a.command in ['verify','preflight','plan','apply']:
+    elif a.group=='release' and a.command=='qa':
+        result=local_qa(a.commit,Path(a.output or ROOT/'.release-output/qa'))
+    elif a.group=='release' and (a.command in ('preflight','plan','apply') or (a.command=='verify' and not a.plan)):
         ensure(a.archive and a.sha,'--archive and exact --sha required')
         raw=Path(a.archive).read_bytes();manifest,_=verify_package(raw,a.sha)
+        ensure(manifest['schema'] == V2, 'New releases require a v2 manifest')
         # Independently compare package scope to its Git commit's explicit allowlist.
         # Full authority is the clean deterministic rebuild for this exact commit.
         if a.command=='verify':
             with tempfile.TemporaryDirectory() as tmp:
                 rebuilt=build(manifest['commit'],Path(tmp));ensure(rebuilt['sha256']==a.sha,'Archive does not match reproducible commit build')
-            result=dict(status='PASS',sha256=a.sha,commit=manifest['commit'])
+            result=dict(status='PASS',sha256=a.sha,commit=manifest['commit'],tree=manifest['tree'],manifest_sha256=digest(manifest))
         elif a.command=='preflight':
-            result = remote('preflight', policy, manifest=manifest, package_bytes=len(raw), package_sha256=a.sha, **scope)
-            result['http'] = http_preflight(result['snapshot'], require_live=True) if scope else http_preflight(result['snapshot'])
+            result = remote('preflight', policy, manifest=manifest, package_bytes=len(raw))
+            result['http'] = http_preflight(result['snapshot'], require_live=bool(result['catalog']))
         elif a.command=='plan':
             ensure(a.release_id, '--release-id required')
+            qa = read_qa(a.qa, manifest, a.sha)
             result = remote('plan', policy, release_id=a.release_id, manifest=manifest, package_sha256=a.sha,
-                            package_bytes=len(raw), **scope)
+                            package_bytes=len(raw), qa=qa)
             plan = result['plan']
             profile, reason = verification_profile(plan, manifest)
-            http = http_preflight(plan['snapshot'], require_live=True) if scope else http_preflight(plan['snapshot'])
-            result.update(http_profile=profile, http_profile_reason=reason, http=http)
+            result.update(http_profile=profile, http_profile_reason=reason,
+                          http=http_preflight(plan['snapshot'], require_live=bool(plan['catalog'])))
         else:
             ensure(a.plan and a.go, 'Review plan and obtain exact owner GO first')
             plan = load(a.plan)['plan']
             check_plan(plan, 'apply', a.go, policy)
-            ensure(plan['package_sha256'] == a.sha, 'Wrong package for approved plan')
-            if 'publisher_runtime_migration' in plan:
-                http_preflight(plan['snapshot'], require_live=True)
-            else:
-                http_preflight(plan['snapshot'])
-            remote('apply', policy, payload=base64.b64encode(raw).decode(), plan=plan, go=a.go)
-            result = finish_release_http(policy, manifest, plan, a.go, a.output)
-    elif a.group=='release' and a.command=='finalize':
+            ensure(plan['package_sha256'] == a.sha and plan['qa'] == read_qa(a.qa, manifest, a.sha),
+                   'Wrong package or QA for approved plan')
+            http_preflight(plan['snapshot'], require_live=bool(plan['catalog']))
+            result = remote('apply', policy, payload=base64.b64encode(raw).decode(), plan=plan, go=a.go)
+    elif a.group=='release' and a.command in ('verify','finalize'):
         ensure(a.plan and a.archive and a.sha and a.go, '--plan --archive --sha --go required')
         plan = load(a.plan)['plan']
         if policy.get('quota_mode','required') == 'required' or plan.get('quota_evidence_sha256') not in (None,digest({})):
@@ -328,10 +421,22 @@ def main():
                    '(quota evidence SHA-256 {}, policy SHA-256 {}): STOP'.format(
                        plan.get('quota_evidence_sha256', 'not recorded in this plan'), plan['policy_sha256']))
         check_plan(plan, 'apply', a.go, policy)
-        manifest, _ = verify_package(Path(a.archive).read_bytes(), a.sha)
+        manifest, _ = verify_package(Path(a.archive).read_bytes(), a.sha, historical=True)
         ensure(plan['package_sha256'] == a.sha, 'Wrong package for finalization')
         result = finish_release_http(policy, manifest, plan, a.go, a.output)
     elif a.group=='release' and a.command=='status':result=remote('status',policy,release_id=a.release_id)
+    elif a.group=='release' and a.command=='baseline':
+        if not a.go:
+            ensure(a.release_id and a.commit != 'HEAD', '--release-id and exact reviewed component --commit required')
+            result = remote('baseline-plan', policy, release_id=a.release_id, component=component_at(a.commit))
+            result['http'] = http_preflight(result['plan']['snapshot'], require_live=bool(result['plan']['catalog']))
+        else:
+            ensure(a.plan, '--plan required')
+            plan = load(a.plan)['plan']
+            check_plan(plan, 'baseline', a.go, policy)
+            ensure(component_at(plan['component']['commit']) == plan['component'], 'Shared component source changed')
+            http_preflight(plan['snapshot'], require_live=bool(plan['catalog']))
+            result = remote('baseline', policy, plan=plan, go=a.go)
     elif a.group=='release' and a.command=='rollback':
         if a.dry_run or not a.go:result=remote('rollback-plan',policy,release_id=a.release_id)
         else:
@@ -340,7 +445,7 @@ def main():
             result = remote('rollback',policy,plan=plan,go=a.go)
             http_verify({'public_allowlist':sorted(result['restored_public']),
                          'files':{'public/'+n:h for n,h in result['restored_public'].items()}}, plan['package_sha256'],
-                        **({'require_live': True} if 'publisher_runtime_migration' in plan else {}))
+                        require_live=bool(plan.get('catalog')))
     elif a.group=='backup' and a.command=='list':result=remote('list',policy)
     elif a.group=='backup' and a.command=='verify':result=remote('verify-backup',policy,release_id=a.release_id)
     elif a.group=='backup' and a.command=='prune':
@@ -358,7 +463,7 @@ def main():
                'Export requires --output --certificate --release-id --sha --plan and separate exact --go')
         result=export_command(policy,a.release_id,a.sha,a.certificate,a.output,load(a.plan)['plan'],a.go)
     else:raise RuntimeError('Unknown command')
-    if a.output and not (a.group=='release' and a.command=='build') and not a.command=='export':
+    if a.output and not (a.group=='release' and a.command in ('build','qa')) and not a.command=='export':
         Path(a.output).write_bytes(canonical(result))
     print(json.dumps(result,indent=2,sort_keys=True))
 

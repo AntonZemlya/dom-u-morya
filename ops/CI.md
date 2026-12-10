@@ -13,7 +13,8 @@ SEO/legal и синтетические release/backup/restore/rollback/prune/CM
 при изменении согласия или запуска аналитики, миграцию `.htaccess`, PHP, ошибочные
 редиректы, утечку файла, TLS, SHA, каталог, drift, продолжение `finalize` и квоту.
 
-`npm run ci:full` включает fast и обязательные PHP **8.4** (OpenSSL/ctype), Composer
+`npm run ci:full` включает fast, локальный эквивалент проверок RPM mail, общей
+отчётности и уведомлений, обязательные PHP **8.4** (OpenSSL/ctype), Composer
 validate/audit, PHPMailer 7.1.1 по lock/manifest, fake SMTP с TLS/ошибками/неопределённым
 результатом, HTTP API, согласие, fallback, error/success и no-JS, Playwright Chromium
 1440/768/390/320, каталог/PDF, SEO/performance, 57 пар SVG/preview и dotfile security.
@@ -50,6 +51,11 @@ overrides и использует отдельный Playwright Chromium. Уст
 Каждый check: PASS/FAIL/SKIP с причиной, длительностью и командой. SKIP обязательного
 check делает общий результат FAIL. Отсутствующий PHP/Composer/Chromium не даёт PASS.
 Не публиковать каталоги captured fixture messages или `.release-output` как CI artifacts.
+
+Для выпуска используйте `npm run release -- qa` по [регламенту](RELEASE-RUNBOOK.md).
+Команда дополнительно проверяет lifecycle на Python 3.6 и PHP 8.4. Пакет строится
+дважды из того же commit и tree. Результат с SHA отчётов и логов проверяется
+при plan/apply и даёт полноценный локальный путь, когда Actions недоступны.
 
 ## GitHub Actions и бюджет
 

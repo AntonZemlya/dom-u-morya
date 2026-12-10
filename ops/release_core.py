@@ -33,31 +33,27 @@ APPROVED_HTACCESS_SHA256 = '1412dd94ca93a9942cb0f679472294925496ca12c3e4317484b0
 CATALOG_HTACCESS_SHA256 = '4fcb98daec1c53d3b5829a9731c202e614d9d83080e67a784a66014a27eb7758'
 CATALOG_PUBLIC_FILES = {'index.php', 'index.html', 'api/catalog-view.php', 'api/catalog-plan.php', 'api/lead-core.php'}
 CATALOG_RUNTIME_FILES = (CATALOG_PUBLIC_FILES - {'index.html'}) | {'script.js', 'content-model.js', 'api/lead-catalog.php'}
-PUBLISHER_RUNTIME_COMMIT = '4f4d43eaf8b06985d23a1f30842e6b7a7b2f3de6'
-PUBLISHER_RUNTIME_PACKAGE = '1de47ea3b7c351bf4c13831bb32c8b4504e66f4c03c4a359fdda8cc277cf07ea'
-PUBLISHER_RUNTIME_BASELINE = {
-    'api/lead-core.php': '066ddc05c3ab016603401a87e771f69198021785bb4d358063f689e3e7bccb66',
-    'script.js': '995baf1bc690f855a48fbe617b2d65920f3a7791dc09da196bf23da6c492eb36',
+CATALOG_CONTRACT = dict(format='dom-rpm-catalog/v1', state_schema=1, snapshot_schema=1)
+SHARED_COMPONENT = 'lead-report/v1'
+SHARED_FILES = {'api/lead-report.php', 'api/lead-reporting.php'}
+RELEASE_CONTRACT = dict(catalog=CATALOG_CONTRACT, shared={SHARED_COMPONENT: sorted(SHARED_FILES)})
+V2 = 'dom-release/v2'
+PHP_PUBLIC = {
+    'index.php', 'api/analytics-consent.php', 'api/analytics-core.php', 'api/analytics-document.php',
+    'api/catalog-view.php', 'api/catalog-plan.php', 'api/form-status.php', 'api/lead.php', 'api/lead-core.php',
+    'api/lead-smtp.php', 'api/lead-delivery.php', 'api/lead-operations.php', 'api/lead-relay.php',
+    'api/lead-relay-rpc.php', 'api/lead-worker.php', 'api/lead-nightly.php', 'api/smtp-manifest.php',
+    'api/lead-catalog.php',
+} | SHARED_FILES
+PUBLIC_ROOT_FILES = {
+    '.htaccess', 'index.html', 'privacy.html', 'consent-analytics.html', 'consent-personal-data.html',
+    'script.js', 'content-model.js', 'styles.css', 'lead-captcha.js', 'robots.txt', 'sitemap.xml',
+    'privacy/config.js', 'privacy/core.js', 'privacy/metrica.js', 'privacy/privacy.js', 'privacy/privacy.css',
 }
-PUBLISHER_RUNTIME_LEGAL = {'privacy.html', 'consent-personal-data.html', 'consent-analytics.html'}
-# Consent release changes only the guarded lead application. The archive is
-# separately pinned and the two planned legal revisions require their old bytes.
-PUBLISHER_CONSENT_COMMIT = 'cab942f4c0c2fafdb173ae11be4778cffbf5b532'
-PUBLISHER_CONSENT_PACKAGE = 'fa29097ebe353888533e921197d53038d4254f222c8a4ac0a4dd5259b42b9715'
-PUBLISHER_CONSENT_BASELINE = {
-    'api/lead-core.php': 'e3db1dd6b48499d4adaad933ce6d8374721ad13d83b5a619867c3dc96a06d81c',
-}
-PUBLISHER_CONSENT_DOCUMENTS = {
-    'privacy.html': '45e2b77b7a8317fe5aa5495c36dc49dd43992b5ce0795c5712ac081dd0c38119',
-    'consent-analytics.html': '6954f43e0bc2b516522f848f5f330417619427683f7e42713d77f1655fdac94a',
-}
-# Exact presentation-only package already reviewed and merged in PR #53.
-PUBLISHER_PRESENTATION_COMMIT = '537668620c058ffcf7645bba8b5e636e8b21c02a'
-PUBLISHER_PRESENTATION_PACKAGE = 'f55e96a7da186add6919c3fef647667e0664b3e32d4f2fc02f54a43d36787305'
-PUBLISHER_PRESENTATION_BASELINE = {
-    'api/lead-core.php': '2564d8606d1e238f354572122721f851f71003136db7d32e44071d03ef080c4d',
-    'script.js': '4c95d84432c77d651376815b8c54fedca891f621f616ad9588e75ccbf8de653b',
-}
+PUBLIC_ASSET = re.compile(
+    r'(?:assets|plans)/(?:[a-zA-Z0-9_+.-]+/)*[a-zA-Z0-9_+.-]+\.(?:avif|css|gif|ico|jpe?g|js|pdf|png|svg|ttf|webp|woff2|txt|LICENSE)'
+    r'|favicon(?:-[0-9]+x[0-9]+)?\.(?:ico|png)|apple-touch-icon\.png'
+)
 RUN_FILES = {'receipt.json','package.tar.gz','manifest.json','plan.json','backup.tar.gz','backup.json'}
 BACKED_UP_PHASES = {'backed_up','publishing','awaiting_http_verify','verified',
                     'needs_rollback','rolling_back','rolled_back','recovery_required'}
@@ -72,35 +68,57 @@ UI_PATH = re.compile(
 )
 
 
-def reviewed_publisher_scope(commit, package_sha):
-    pair = (commit, package_sha)
-    if pair == (PUBLISHER_RUNTIME_COMMIT, PUBLISHER_RUNTIME_PACKAGE):
-        return PUBLISHER_RUNTIME_BASELINE, {}
-    if pair == (PUBLISHER_CONSENT_COMMIT, PUBLISHER_CONSENT_PACKAGE):
-        return PUBLISHER_CONSENT_BASELINE, PUBLISHER_CONSENT_DOCUMENTS
-    if pair == (PUBLISHER_PRESENTATION_COMMIT, PUBLISHER_PRESENTATION_PACKAGE):
-        return PUBLISHER_PRESENTATION_BASELINE, {}
-    raise RuntimeError('Publisher runtime migration requires the exact reviewed commit and archive')
+def checksum(value, width=64):
+    return isinstance(value, str) and re.fullmatch('[a-f0-9]{%s}' % width, value) is not None
 
 
-def reviewed_reporting_overlay(before, current, previous_package, package_sha):
-    # Gardarika launch (House PR #52) installed these exact shared report files.
-    # Keep the historical receipt intact and require full HTTP verification.
-    if (previous_package, package_sha) != (PUBLISHER_CONSENT_PACKAGE, PUBLISHER_PRESENTATION_PACKAGE):
-        return False
-    pairs = {
-        'api/lead-report.php': ('09a868d5ccabaf08f70972bf1d770defad94c8458796deb9416fc3d72482d8f4', 'c570608d24433f9dac3a86919f348a807a947fb499321b9ab15ff19af488d6dc', 3797),
-        'api/lead-reporting.php': ('ea1328c1297a77b081134b924e7186702069758c2c97947ab118470ca9c2958d', '07751d2d690051879d748388b667241f0d016beba6ea846408e41c58e41ff45b', 14452),
-    }
-    normalized = json.loads(json.dumps(current))
-    for name, (old_sha, new_sha, size) in pairs.items():
-        old = before.get('public', {}).get(name, {})
-        new = current.get('public', {}).get(name, {})
-        if (old.get('sha256') != old_sha or new.get('sha256') != new_sha or new.get('size') != size
-            or any(old.get(k) != new.get(k) for k in ('mode', 'uid', 'gid'))):
-            return False
-        normalized['public'][name] = old
-    return normalized == before
+def validate_manifest_contract(manifest):
+    ensure(manifest.get('contracts') == RELEASE_CONTRACT and checksum(manifest.get('tree'), 40)
+           and checksum(manifest.get('composer_lock_sha256')), 'Invalid or unsupported release contract')
+    names = set(manifest['public_allowlist'])
+    ensure(CATALOG_RUNTIME_FILES | {'index.html', '.htaccess', 'api/smtp-manifest.php'} | SHARED_FILES <= names,
+           'Required application or component files missing')
+    unknown = names - PHP_PUBLIC - PUBLIC_ROOT_FILES
+    ensure(all(PUBLIC_ASSET.fullmatch(name) for name in unknown),
+           'Unknown critical public path: separate policy review required')
+
+
+def validate_component(component):
+    ensure(isinstance(component, dict) and set(component) == {'schema', 'component', 'commit', 'tree', 'files'}
+           and component['schema'] == 'dom-component/v1' and component['component'] == SHARED_COMPONENT
+           and checksum(component['commit'], 40) and checksum(component['tree'], 40)
+           and isinstance(component['files'], dict) and set(component['files']) == SHARED_FILES
+           and all(isinstance(row, dict) and set(row) == {'sha256', 'size'} and checksum(row['sha256'])
+                   and type(row['size']) is int and row['size'] > 0 for row in component['files'].values()),
+           'Invalid shared component evidence')
+
+
+QA_CHECKS = {
+    'fast': set(('toolchain source price-sync-unit catalog-sync-unit syntax performance-assets analytics-unit '
+                 'release-contract production-build offline-contract seo legal release-manager').split()),
+    'full': set(('php84 analytics-sqlite analytics-browser composer composer-audit smtp-runtime catalog-sync-smtp '
+                 'form-smtp rpm-mail lead-delivery lead-reporting notification-presentation chromium ui privacy-banner shared-footer ux-content-001 lightbox-arrows catalog-pdf '
+                 'catalog-transfer previews seo-browser performance legacy-fixtures manager-guard-http '
+                 'url-redirects-http legacy-security legacy-form-release smtp-package smtp-e2e').split()),
+}
+
+
+def validate_qa(qa, manifest, package_sha):
+    ensure(isinstance(qa, dict) and qa.get('schema') == 'dom-qa/v1' and qa.get('method') == 'local'
+           and qa.get('commit') == manifest['commit'] and qa.get('tree') == manifest['tree']
+           and qa.get('package_sha256') == package_sha and qa.get('manifest_sha256') == digest(manifest)
+           and qa.get('rebuild_sha256') == package_sha and isinstance(qa.get('runs'), dict)
+           and set(qa['runs']) == {'fast', 'full', 'worker'}, 'Missing or unbound local QA evidence')
+    for mode in ('fast', 'full'):
+        run = qa['runs'][mode]
+        expected = QA_CHECKS['fast'] | QA_CHECKS[mode]
+        ensure(run.get('status') == 'PASS' and checksum(run.get('sha256')) and isinstance(run.get('logs'), dict)
+               and set(run['logs']) == expected and all(checksum(h) for h in run['logs'].values()),
+               'Incomplete local CI evidence: ' + mode)
+    worker = qa['runs']['worker']
+    ensure(worker.get('status') == 'PASS' and str(worker.get('python')).startswith('3.6.')
+           and str(worker.get('php')).startswith('8.4.') and checksum(worker.get('sha256')),
+           'Missing target Python 3.6 / PHP 8.4 lifecycle evidence')
 
 
 def ui_path(name):
@@ -225,15 +243,29 @@ def safe_unlink(path):
         os.unlink(path.name,dir_fd=fd);os.fsync(fd)
 
 
+def temporary_name(name):
+    return '.'+name+'.dom-release-tmp'
+
+
+def safe_temporary(path, modes=(0o600,)):
+    item = meta(path)
+    ensure(item['uid'] == os.getuid() and item['mode'] in modes,
+           'Unsafe interrupted release file')
+
+
 def atomic(path, data, mode=0o600, original=None):
     real(path)
-    temporary='.'+path.name+'.manager-'+os.urandom(8).hex()
+    temporary = temporary_name(path.name)
     with parent_fd(path) as directory_fd:
         try:
             target=os.stat(path.name,dir_fd=directory_fd,follow_symlinks=False)
             ensure(stat.S_ISREG(target.st_mode) and target.st_nlink==1,'Unsafe replacement target')
         except FileNotFoundError:
             pass
+        leftovers = path.with_name(temporary)
+        if leftovers.exists() or leftovers.is_symlink():
+            safe_temporary(leftovers, modes=(0o600, 0o644, mode))
+            safe_unlink(leftovers)
         fd=os.open(temporary,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,mode,dir_fd=directory_fd)
         try:
             with os.fdopen(fd,'wb') as target:
@@ -286,8 +318,9 @@ def unpack(raw):
 def verify_package(raw, expected_sha, historical=False):
     ensure(re.fullmatch('[a-f0-9]{64}', expected_sha or '') and sha(raw) == expected_sha, 'Package SHA mismatch')
     files = unpack(raw)
-    m = json.loads(files.pop('manifest.json'))
-    ensure(m['schema'] == 'dom-release/v1' and m['origin'] == ORIGIN, 'Wrong package schema/domain')
+    manifest_bytes = files.pop('manifest.json')
+    m = json.loads(manifest_bytes)
+    ensure(m['schema'] in ('dom-release/v1', V2) and m['origin'] == ORIGIN, 'Wrong package schema/domain')
     ensure(re.fullmatch('[a-f0-9]{40}', m['commit']) is not None, 'Exact Git commit required')
     names = m['public_allowlist']
     ensure(len(names) == len(set(names)) and names == sorted(names), 'Invalid public allowlist')
@@ -295,6 +328,11 @@ def verify_package(raw, expected_sha, historical=False):
         safe_name(name)
         ensure(not any(p.startswith('.') for p in name.split('/')) or name == '.htaccess', 'Dotfile in package')
         ensure(name != 'manifest.json', 'Reserved name')
+    if m['schema'] == V2:
+        ensure(manifest_bytes == canonical(m) and set(m) == {
+            'schema', 'origin', 'commit', 'tree', 'composer_lock_sha256', 'runtime_identity',
+            'contracts', 'public_allowlist', 'files'}, 'Non-canonical or incomplete v2 manifest')
+        validate_manifest_contract(m)
     identity = m['runtime_identity']
     ensure(re.fullmatch('[a-f0-9]{64}', identity) is not None, 'Invalid runtime identity')
     expected = set('public/' + n for n in names) | set('private/smtp-runtime/' + identity + '/' + n for n in RUNTIME_FILES)
@@ -459,66 +497,135 @@ class Manager:
         state = real(self.private / 'catalog-sync-v1' / 'state.json')
         return state.exists()
 
-    def publisher_runtime_state(self):
+    def catalog_state(self):
+        if not self.active_catalog():
+            return None
         root = self.private/'catalog-sync-v1'
         state_path = real(root/'state.json')
         st = state_path.lstat()
-        ensure(stat.S_IMODE(st.st_mode) == 0o600 and st.st_uid == os.getuid()
-               and st.st_size <= 2 * 1024 * 1024, 'Unsafe publisher catalog state')
+        ensure(stat.S_IMODE(root.stat().st_mode) == 0o700 and root.stat().st_uid == os.getuid()
+               and stat.S_IMODE(st.st_mode) == 0o600 and st.st_uid == os.getuid()
+               and st.st_size <= 2 * 1024 * 1024, 'Unsafe catalog state')
         raw = regular(state_path)
-        state = json.loads(raw)
-        ensure(isinstance(state, dict) and state.get('schema') == 1 and state.get('publisher_owner') == 'publisher',
-               'Publisher catalog state required')
-        sha256 = state.get('active')
-        ensure(isinstance(sha256, str) and re.fullmatch('[a-f0-9]{64}', sha256), 'Invalid active catalog SHA')
+        try:
+            state = json.loads(raw)
+        except ValueError:
+            raise RuntimeError('Unsupported catalog state')
+        ensure(isinstance(state, dict) and type(state.get('schema')) is int
+               and state['schema'] == CATALOG_CONTRACT['state_schema']
+               and state.get('publisher_owner', 'legacy') in ('legacy', 'publisher'), 'Unsupported catalog state')
+        active = state.get('active')
+        ensure(checksum(active), 'Invalid active catalog SHA')
         ensure(not any(state.get(k) for k in ('started_at', 'pending_verification', 'publisher_pending')),
                'Unfinished catalog publication: STOP')
-        snapshot = real(root/'snapshots'/(sha256+'.json'))
+        snapshot = real(root/'snapshots'/(active+'.json'))
         st = snapshot.lstat()
         ensure(stat.S_IMODE(st.st_mode) == 0o600 and st.st_uid == os.getuid()
-               and st.st_size <= 8 * 1024 * 1024 and sha(regular(snapshot)) == sha256,
-               'Publisher catalog snapshot mismatch: STOP')
-        return dict(active_sha256=sha256, state_sha256=sha(raw))
+               and st.st_size <= 8 * 1024 * 1024, 'Unsafe catalog snapshot')
+        raw_snapshot = regular(snapshot)
+        ensure(sha(raw_snapshot) == active, 'Catalog snapshot checksum mismatch: STOP')
+        data = json.loads(raw_snapshot)
+        ensure(isinstance(data, dict) and type(data.get('schema')) is int
+               and data['schema'] == CATALOG_CONTRACT['snapshot_schema'] and isinstance(data.get('lots'), list)
+               and data['lots'], 'Unsupported catalog snapshot')
+        return dict(contract=CATALOG_CONTRACT, active_sha256=active, state_sha256=sha(raw))
 
-    def guard_catalog_target(self, target, current, *, runtime_changes=()):
-        if not self.active_catalog():
-            return
-        ensure(CATALOG_PUBLIC_FILES <= set(target), 'Active catalog requires all catalog routes')
-        try:
-            state = json.loads(regular(self.private / 'catalog-sync-v1' / 'state.json'))
-            ensure(isinstance(state, dict) and state.get('schema') == 1
-                   and re.fullmatch(r'[a-f0-9]{64}', state.get('active', ''))
-                   and state.get('publisher_owner', 'legacy') in ('legacy', 'publisher'), 'Unrecognized catalog state: STOP')
-            publisher_owned = state.get('publisher_owner') == 'publisher'
-        except (ValueError, AttributeError):
-            raise RuntimeError('Unrecognized catalog state: STOP')
-        if publisher_owned:
-            unchanged = CATALOG_RUNTIME_FILES - set(runtime_changes)
-            ensure(all(name in current and target.get(name) == current[name]['sha256'] for name in unchanged),
-                   'Publisher catalog runtime requires a separate reviewed migration')
+    def shared_registration(self):
+        path = self.root/'shared-report.json'
+        if not path.exists():
+            return None
+        ensure(meta(path)['mode'] == 0o600 and meta(path)['uid'] == os.getuid(), 'Unsafe shared component record')
+        record = json.loads(regular(path))
+        ensure(record['schema'] == 'dom-baseline-receipt/v2' and record['domain'] == DOMAIN,
+               'Invalid shared component record')
+        validate_component(record['component'])
+        archive = self.root/'shared-receipts'/(digest(record)+'.json')
+        ensure(meta(archive)['mode'] == 0o600 and meta(archive)['uid'] == os.getuid()
+               and regular(archive) == canonical(record), 'Shared receipt archive mismatch')
+        return record
 
-    def preflight(self, manifest, package_bytes=0, *, publisher_runtime=False, package_sha=None):
+    def shared_readback(self, snapshot, component):
+        for name, wanted in component['files'].items():
+            actual = snapshot['public'].get(name, {})
+            ensure(all(actual.get(key) == value for key, value in wanted.items())
+                   and actual.get('mode') == 0o644 and actual.get('uid') == os.getuid()
+                   and actual.get('gid') == snapshot['public']['.htaccess']['gid'],
+                   'Unregistered shared component bytes or permissions: ' + name)
+        return {name: snapshot['public'][name] for name in sorted(SHARED_FILES)}
+
+    def matches_snapshot(self, before, current, *, shared):
+        if shared:
+            registered = self.shared_registration()
+            ensure(registered, 'Migrate current receipt before planning a manifest release')
+            self.shared_readback(current, registered['component'])
+            before = dict(before, public={n: m for n, m in before['public'].items() if n not in SHARED_FILES})
+            current = dict(current, public={n: m for n, m in current['public'].items() if n not in SHARED_FILES})
+        return before == current
+
+    def baseline_plan(self, release_id, component):
+        validate_component(component)
+        run = self.run(release_id)
+        self.verify_record(run)
+        receipt = self.receipt(run)
+        pointer = json.loads(regular(self.root/'current.json'))
+        ensure(receipt['phase'] == 'verified' and pointer == dict(release_id=release_id,
+               package_sha256=receipt['package_sha256']), 'Baseline migration requires the current verified release')
+        ensure(all(r['phase'] in TERMINAL for r in self.list_backups()), 'Unfinished release: inspect status')
+        after = receipt['after']
+        snapshot = self.snapshot(after['runtime_identity'])
+        shared = self.shared_readback(snapshot, component)
+        ensure(set(after['public']) == set(snapshot['public']), 'Baseline paths differ: STOP')
+        normalized = dict(snapshot, public=dict(snapshot['public'], **{n: after['public'][n] for n in SHARED_FILES}))
+        ensure(normalized == after, 'Unregistered application or private drift: STOP')
+        registration = self.shared_registration()
+        plan = dict(schema='dom-baseline-plan/v2', action='baseline', domain=DOMAIN, release_id=release_id,
+                    package_sha256=receipt['package_sha256'], receipt_sha256=digest(receipt),
+                    policy_sha256=digest(self.policy), snapshot_sha256=digest(snapshot), snapshot=snapshot,
+                    previous_registration_sha256=digest(registration) if registration else None,
+                    catalog=self.catalog_state(),
+                    changes=[dict(path=n, before=after['public'][n], after=shared[n]) for n in sorted(shared)],
+                    component=component)
+        plan['sha256'] = digest(plan)
+        return dict(plan=plan, go=self.go(plan))
+
+    def adopt_baseline(self, plan, go):
+        self.check_plan(plan, 'baseline', go)
+        with self.lock(publisher_runtime=plan['catalog'] is not None):
+            ensure(self.baseline_plan(plan['release_id'], plan['component'])['plan'] == plan,
+                   'Baseline migration plan changed: STOP')
+            record = dict(schema='dom-baseline-receipt/v2', domain=DOMAIN,
+                          source_release_id=plan['release_id'], source_package_sha256=plan['package_sha256'],
+                          source_receipt_sha256=plan['receipt_sha256'], snapshot_sha256=plan['snapshot_sha256'],
+                          component=plan['component'], shared={row['path']: row['after'] for row in plan['changes']},
+                          catalog=plan['catalog'], plan_sha256=plan['sha256'], go_sha256=sha(go.encode()),
+                          previous_registration_sha256=plan['previous_registration_sha256'])
+            history = self.root/'shared-receipts'
+            mkdir(history)
+            archived = history/(digest(record)+'.json')
+            if not archived.exists():
+                atomic(archived, canonical(record))
+            ensure(regular(archived) == canonical(record) and meta(archived)['mode'] == 0o600,
+                   'Shared receipt archive mismatch')
+            atomic(self.root/'shared-report.json', canonical(record))
+        return record
+
+    def preflight(self, manifest, package_bytes=0):
         target_policy = manifest['files'].get('public/.htaccess')
         ensure(target_policy in (APPROVED_HTACCESS_SHA256, CATALOG_HTACCESS_SHA256), 'Package Apache policy changed: STOP')
-        identity=manifest['runtime_identity']; snapshot=self.snapshot(identity)
-        current = snapshot['public']
-        target = {n:manifest['files'].get('public/'+n) for n in manifest['public_allowlist']}
-        catalog = None
-        runtime_changes = {}
-        if publisher_runtime:
-            runtime_changes, documents = reviewed_publisher_scope(manifest['commit'], package_sha)
-            ensure(target_policy == current['.htaccess']['sha256'] == CATALOG_HTACCESS_SHA256,
-                   'Publisher runtime migration requires the existing catalog policy')
-            ensure(all(current.get(n, {}).get('sha256') == old and target.get(n) not in (None, old)
-                       for n, old in runtime_changes.items()), 'Publisher runtime baseline changed: STOP')
-            ensure(all(n in current and target.get(n) == current[n]['sha256'] for n in PUBLISHER_RUNTIME_LEGAL - set(documents)),
-                   'Publisher runtime migration must preserve the legal documents')
-            ensure(all(current.get(n, {}).get('sha256') == old and target.get(n) not in (None, old)
-                       for n, old in documents.items()), 'Consent document baseline changed: STOP')
-            catalog = self.publisher_runtime_state()
-        if self.active_catalog():
-            ensure(target_policy == CATALOG_HTACCESS_SHA256, 'Active catalog requires all catalog routes')
-            self.guard_catalog_target(target, current, runtime_changes=runtime_changes)
+        identity = manifest['runtime_identity']
+        snapshot = self.snapshot(identity)
+        catalog = self.catalog_state()
+        if catalog:
+            ensure(target_policy == CATALOG_HTACCESS_SHA256 and CATALOG_PUBLIC_FILES <= set(manifest['public_allowlist']),
+                   'Active catalog requires all compatible catalog routes')
+            ensure(manifest['schema'] == V2 or not self.shared_registration(),
+                   'A catalog release requires the current manifest contract')
+        registration = None
+        if manifest['schema'] == V2:
+            validate_manifest_contract(manifest)
+            registration = self.shared_registration()
+            ensure(registration, 'Migrate current receipt before planning a manifest release')
+            self.shared_readback(snapshot, registration['component'])
         # SMTP upgrades require a separate config migration; ordinary releases preserve config.
         ensure(snapshot['public']['api/smtp-manifest.php']['sha256'] == manifest['files']['public/api/smtp-manifest.php'], 'SMTP runtime migration requires separate reviewed scope')
         ensure(all(snapshot['runtime'][n]['sha256'] == manifest['files']['private/smtp-runtime/'+identity+'/'+n] for n in RUNTIME_FILES), 'Installed runtime differs from package')
@@ -527,11 +634,11 @@ class Manager:
         needed = sum(v['size'] for v in snapshot['public'].values())*3 + package_bytes*2 + self.policy['reserve_bytes']
         result = dict(schema=1, domain=DOMAIN, snapshot=snapshot, snapshot_sha256=digest(snapshot),
                       inventory=inventory, capacity=self.capacity(needed))
-        if catalog:
-            result['publisher_runtime_migration'] = catalog
+        if manifest['schema'] == V2:
+            result.update(catalog=catalog, shared=registration['component'], registration_sha256=digest(registration))
         return result
 
-    def verification_scope(self, baseline, changes, migration, package_sha=None):
+    def verification_scope(self, baseline, changes, migration, *, shared=False):
         if not (self.root / 'current.json').exists():
             return dict(profile='full', reason='no_current_receipt')
         pointer = json.loads(regular(self.root / 'current.json'))
@@ -540,10 +647,10 @@ class Manager:
         receipt = self.receipt(run)
         ensure(receipt['phase'] == 'verified' and receipt['package_sha256'] == pointer['package_sha256'],
                'Current verified baseline has drifted: STOP')
+        ensure(self.matches_snapshot(receipt['after'], baseline, shared=shared),
+               'Current verified baseline has drifted: STOP')
         if receipt['after'] != baseline:
-            ensure(reviewed_reporting_overlay(receipt['after'], baseline, receipt['package_sha256'], package_sha),
-                   'Current verified baseline has drifted: STOP')
-            return dict(profile='full', reason='reviewed_gardarika_reporting_overlay')
+            return dict(profile='full', reason='registered_shared_component_revision')
         if migration or not changes or any(
             not ui_path(change['path']) or change['action'] == 'delete'
             or (change['action'] == 'add' and
@@ -568,10 +675,13 @@ class Manager:
                                   receipt_sha256=digest(receipt), snapshot_sha256=digest(baseline),
                                   commit=old_plan['commit'], full_verified_since=full_since))
 
-    def plan(self, release_id, manifest, package_sha, package_bytes, *, publisher_runtime=False):
+    def plan(self, release_id, manifest, package_sha, package_bytes, *, qa=None):
         validate_id(release_id)
         ensure(not self.run(release_id).exists(), 'Release ID already reserved; use status, never replay')
-        before = self.preflight(manifest, package_bytes, publisher_runtime=publisher_runtime, package_sha=package_sha)
+        modern = manifest['schema'] == V2
+        if modern:
+            validate_qa(qa, manifest, package_sha)
+        before = self.preflight(manifest, package_bytes)
         current = before['snapshot']['public']; wanted = {n:manifest['files']['public/'+n] for n in manifest['public_allowlist']}
         known = set(wanted)
         if self.root.exists() and (self.root/'current.json').exists():
@@ -579,8 +689,9 @@ class Manager:
             previous=json.loads(regular(self.run(pointer['release_id'])/'manifest.json'))
             known.update(previous['public_allowlist'])
         ensure(set(current)-known <= {'.envrc'}, 'Unexpected production paths; explicit adoption required')
+        kept = {'.envrc'} | (SHARED_FILES if modern else set())
         changes=[]
-        for name in sorted((set(current)|set(wanted))-{'.envrc'}):
+        for name in sorted((set(current)|set(wanted))-kept):
             old=current.get(name); new=wanted.get(name)
             if (old or {}).get('sha256') != new or (new and old and old['mode'] != 0o644):
                 changes.append(dict(path=name, action='delete' if new is None else 'add' if old is None else 'replace',
@@ -608,9 +719,12 @@ class Manager:
                   policy_sha256=digest(self.policy), inventory_sha256=digest(before['inventory']),
                   apache_policy_migration=migration,
                   quota_evidence_sha256=digest(self.policy.get('quota_evidence', {})),
-                  http_verification=self.verification_scope(before['snapshot'], changes, migration, package_sha))
-        if publisher_runtime:
-            plan['publisher_runtime_migration'] = before['publisher_runtime_migration']
+                  http_verification=self.verification_scope(before['snapshot'], changes, migration, shared=modern))
+        if modern:
+            plan.update(schema='dom-plan/v2', tree=manifest['tree'], manifest_sha256=digest(manifest),
+                        catalog=before['catalog'], shared=before['shared'],
+                        registration_sha256=before['registration_sha256'], qa=qa,
+                        keep=sorted(kept))
         plan['sha256']=digest(plan)
         return dict(plan=plan, capacity=before['capacity'], go=self.go(plan) if changes else None)
 
@@ -729,30 +843,48 @@ class Manager:
         else:
             atomic(path,data,0o644)
 
-    def assert_publisher_runtime_state(self, expected):
-        if expected is not None:
-            ensure(self.publisher_runtime_state() == expected, 'Publisher catalog state changed: STOP')
+    def assert_catalog_state(self, expected):
+        ensure(self.catalog_state() == expected, 'Catalog changed since plan: create a fresh plan')
 
     def restore(self, run, receipt, catalog=None):
-        self.assert_publisher_runtime_state(catalog)
+        self.assert_catalog_state(catalog)
         m,files=self.verify_backup(run);plan=json.loads(regular(run/'plan.json'));baseline=m['baseline']
         current=self.snapshot(baseline['runtime_identity']);self.protect_unchanged(baseline,current)
         expected={n:v['sha256'] for n,v in baseline['public'].items()}
         candidate=json.loads(regular(run/'manifest.json'))
         changed={c['path'] for c in plan['changes']}
+        shared = self.shared_registration()
+        if shared:
+            ensure(not changed & SHARED_FILES, 'Historical rollback changes shared files: separate component recovery required')
+            self.shared_readback(current, shared['component'])
+        temps = {str(PurePosixPath(n).with_name(temporary_name(PurePosixPath(n).name))): n for n in changed}
+        leftovers = set(temps) & set(current['public'])
+        for name in sorted(leftovers):
+            original_mode = baseline['public'].get(temps[name], {}).get('mode', 0o644)
+            safe_temporary(self.doc/name, modes=(0o600, 0o644, original_mode))
+            current['public'].pop(name)
         ensure(set(current['public']) <= set(expected)|changed, 'Unexpected public drift blocks rollback')
         for name in set(expected)|set(current['public']):
-            if name=='.envrc':continue
+            if name == '.envrc' or (shared and name in SHARED_FILES):
+                continue
             actual=current['public'].get(name);old=baseline['public'].get(name)
-            if name in changed:
-                ensure((actual or {}).get('sha256') in [(old or {}).get('sha256'),candidate['files'].get('public/'+name)], 'Third-party drift blocks rollback')
-            else:
+            if name in changed and actual != old:
+                new = candidate['files'].get('public/'+name)
+                ensure((actual is None and (new is None or old is None))
+                       or (actual and actual['sha256'] == new and actual['mode'] == 0o644
+                           and actual['uid'] == os.getuid()), 'Third-party drift blocks rollback')
+            elif name not in changed:
                 ensure(actual==old, 'Unscoped drift blocks rollback')
+        created = {str(folder) for name in changed for folder in PurePosixPath(name).parents}
+        ensure(set(current['directories']) - set(baseline['directories']) <= created,
+               'Unexpected directory drift blocks rollback')
         receipt.pop('http_progress', None)
         receipt['phase']='rolling_back';self.save(run,receipt)
+        for name in sorted(leftovers):
+            safe_unlink(self.doc/name)
         # Restore the previous consumers before removing files the new runtime depends on.
         for name in sorted(changed, key=lambda n: (
-                0 if catalog and n in PUBLISHER_RUNTIME_BASELINE else 2 if n == 'index.html' else 1, n)):
+                0 if catalog and n in CATALOG_RUNTIME_FILES and n in baseline['public'] else 2 if n == 'index.html' else 1, n)):
             if name in baseline['public']:
                 approved_htaccess(files['public/.htaccess'], baseline=True)
                 path=real(self.doc/name)
@@ -760,49 +892,84 @@ class Manager:
                 atomic(path,files['public/'+name],baseline['public'][name]['mode'],baseline['public'][name])
             elif (self.doc/name).exists():
                 real(self.doc/name);regular(self.doc/name);safe_unlink(self.doc/name)
-        for name in sorted(current['directories'],key=lambda n:(-n.count('/'),n),reverse=False):
+        for name in sorted(current['directories'], key=lambda n: (-n.count('/'), n)):
             if name not in baseline['directories']:
                 folder=real(self.doc/name);folder.rmdir();sync_dir(folder.parent)
-        ensure(self.snapshot(baseline['runtime_identity'])==baseline, 'Rollback verification failed: STOP')
-        self.assert_publisher_runtime_state(catalog)
-        receipt['phase']='rolled_back';self.save(run,receipt)
+        restored = self.snapshot(baseline['runtime_identity'])
+        ensure(self.matches_snapshot(baseline, restored, shared=bool(shared)), 'Rollback verification failed: STOP')
+        self.assert_catalog_state(catalog)
         previous=receipt.get('previous_current')
-        if previous and not (self.run(previous['release_id'])/'pruned.json').exists():atomic(self.root/'current.json',canonical(previous))
-        elif (self.root/'current.json').exists():safe_unlink(self.root/'current.json')
-        return dict(phase='rolled_back',release_id=run.name,mutable_state_restored=False,restored_public={n:v['sha256'] for n,v in baseline['public'].items() if n!='.envrc'})
+        if previous and not (self.run(previous['release_id'])/'pruned.json').exists():
+            atomic(self.root/'current.json',canonical(previous))
+        elif (self.root/'current.json').exists():
+            safe_unlink(self.root/'current.json')
+        receipt['phase']='rolled_back';self.save(run,receipt)
+        return dict(phase='rolled_back',release_id=run.name,mutable_state_restored=False,
+                    restored_public={n:v['sha256'] for n,v in restored['public'].items() if n!='.envrc'})
+
+    def expected_public(self, manifest, plan):
+        wanted = {name: manifest['files']['public/'+name] for name in manifest['public_allowlist']}
+        if manifest['schema'] == V2:
+            wanted.update({name: plan['snapshot']['public'][name]['sha256'] for name in SHARED_FILES})
+        return wanted
+
+    def prepare_run(self, run, plan, manifest, raw, go):
+        # Before the durable rename no public file has changed and the ID is unused.
+        # The next approved operation can replace the abandoned private preparation.
+        staging = real(self.private/'manager-prepare')
+        if staging.exists():
+            ensure(staging.is_dir() and stat.S_IMODE(staging.stat().st_mode) == 0o700
+                   and staging.stat().st_uid == os.getuid(), 'Unsafe release preparation')
+            shutil.rmtree(str(staging))
+        mkdir(staging)
+        ready = staging/run.name
+        mkdir(ready)
+        try:
+            atomic(ready/'plan.json',canonical(plan))
+            atomic(ready/'manifest.json',canonical(manifest))
+            atomic(ready/'package.tar.gz',raw)
+            r=dict(schema=2 if manifest['schema'] == V2 else 1, release_id=run.name,
+                   package_sha256=sha(raw), phase='backed_up', created_unix=int(time.time()),
+                   pinned=not (self.root/'current.json').exists(), go_sha256=sha(go.encode()))
+            if (self.root/'current.json').exists():
+                r['previous_current']=json.loads(regular(self.root/'current.json'))
+            r['backup_sha256']=self.backup(ready,plan,manifest)
+            self.save(ready,r)
+            ready.rename(run)
+            sync_dir(self.root)
+            sync_dir(staging)
+            return r
+        finally:
+            shutil.rmtree(str(staging))
 
     def apply(self, raw, plan, go):
         self.check_plan(plan,'apply',go)
         manifest,files=verify_package(raw,plan['package_sha256'])
         ensure(manifest['commit']==plan['commit'] and len(raw)==plan['package_bytes'], 'Package changed')
-        catalog = plan.get('publisher_runtime_migration')
+        catalog = plan.get('catalog') if manifest['schema'] == V2 else self.catalog_state()
         with self.lock(publisher_runtime=catalog is not None):
-            fresh=self.plan(plan['release_id'],manifest,sha(raw),len(raw),publisher_runtime=catalog is not None)
+            fresh=self.plan(plan['release_id'],manifest,sha(raw),len(raw),qa=plan.get('qa'))
             fresh_plan = fresh['plan']
             new_fields = {'http_verification', 'quota_evidence_sha256'}
-            if not new_fields.intersection(plan):
-                # An already approved v1 plan predates automatic HTTP profiles.
+            if manifest['schema'] != V2 and not new_fields.intersection(plan):
                 fresh_plan = {k: v for k, v in fresh_plan.items() if k not in new_fields | {'sha256'}}
                 fresh_plan['sha256'] = digest(fresh_plan)
-            ensure(fresh_plan == plan and fresh['capacity']['ready'], 'Drift or insufficient capacity under the approved quota policy: STOP')
-            run=self.run(plan['release_id']);mkdir(run) # ID reservation is durable and never reused.
-            atomic(run/'plan.json',canonical(plan));atomic(run/'manifest.json',canonical(manifest));atomic(run/'package.tar.gz',raw)
-            r=dict(schema=1, release_id=run.name, package_sha256=sha(raw), phase='reserved',created_unix=int(time.time()),
-                   pinned=not (self.root/'current.json').exists(), go_sha256=sha(go.encode()))
-            if (self.root/'current.json').exists():r['previous_current']=json.loads(regular(self.root/'current.json'))
-            self.save(run,r)
-            r['backup_sha256']=self.backup(run,plan,manifest);r['phase']='backed_up';self.save(run,r)
+            ensure(fresh_plan == plan and fresh['capacity']['ready'], 'Drift or insufficient capacity: create a fresh plan')
+            run=self.run(plan['release_id'])
+            r=self.prepare_run(run, plan, manifest, raw, go)
             ensure(self.snapshot(manifest['runtime_identity'])==plan['snapshot'],'Production drift before publication')
-            self.assert_publisher_runtime_state(catalog)
+            self.assert_catalog_state(catalog)
             r['phase']='publishing';self.save(run,r)
             try:
                 catalog_route = (plan.get('apache_policy_migration') or {}).get('scope') == 'PRICE-SYNC-002'
                 def publication_order(change):
                     name = change['path']
+                    if change['action'] == 'delete':
+                        return 5, name
                     if name == '.htaccess':
                         return 4 if catalog_route else 0, name
                     # The saved SmartCaptcha vault makes the PHP dependencies reachable even before activation.
-                    if catalog and name in PUBLISHER_RUNTIME_BASELINE:
+                    if catalog and name in CATALOG_RUNTIME_FILES:
                         return 2, name
                     return (3 if name == 'index.html' else 1), name
                 for change in sorted(plan['changes'], key=publication_order):
@@ -810,11 +977,11 @@ class Manager:
                     ensure((meta(path) if path.exists() else None)==plan['snapshot']['public'].get(change['path']), 'Scoped target drift during publication')
                     self.publish(change['path'],files.get('public/'+change['path']))
                 after=self.snapshot(manifest['runtime_identity']);self.protect_unchanged(plan['snapshot'],after)
-                wanted={n:manifest['files']['public/'+n] for n in manifest['public_allowlist']}
+                wanted=self.expected_public(manifest,plan)
                 ensure({n:v['sha256'] for n,v in after['public'].items() if n!='.envrc'}==wanted,'Publication byte verification failed')
-                self.assert_publisher_runtime_state(catalog)
-                r['after']=after;r['phase']='awaiting_http_verify';self.save(run,r)
+                self.assert_catalog_state(catalog)
                 atomic(self.root/'current.json',canonical(dict(release_id=run.name,package_sha256=sha(raw))))
+                r['after']=after;r['phase']='awaiting_http_verify';self.save(run,r)
             except Exception:
                 r['phase']='needs_rollback';self.save(run,r)
                 try:self.restore(run,r,catalog)
@@ -828,20 +995,31 @@ class Manager:
         run = self.run(plan['release_id'])
         receipt = self.receipt(run)
         pointer = json.loads(regular(self.root / 'current.json'))
-        ensure(receipt['phase'] == 'awaiting_http_verify'
+        ensure(receipt['phase'] in ('awaiting_http_verify', 'verified')
                and pointer == dict(release_id=run.name, package_sha256=plan['package_sha256'])
                and json.loads(regular(run / 'plan.json')) == plan, 'Current pending release or approved plan mismatch: STOP')
         self.verify_record(run)
-        ensure(self.snapshot(plan['snapshot']['runtime_identity']) == receipt['after'], 'Published snapshot drift: STOP')
+        snapshot = self.snapshot(plan['snapshot']['runtime_identity'])
+        if receipt['phase'] == 'verified':
+            ensure(self.matches_snapshot(receipt['after'], snapshot, shared=plan['schema'] == 'dom-plan/v2'),
+                   'Published snapshot drift: STOP')
+            return dict(phase='verified', http=receipt['http'])
+        ensure(snapshot == receipt['after'], 'Published snapshot drift: STOP')
         progress = receipt.get('http_progress', {})
         age = time.time() - progress.get('started_unix', 0)
         usable = progress.get('files', []) if 0 <= age <= HTTP_PROGRESS_SECONDS else []
-        return dict(phase=receipt['phase'], receipt_sha256=digest(receipt),
-                    snapshot_sha256=digest(receipt['after']), checked_files=usable)
+        result = dict(phase=receipt['phase'], receipt_sha256=digest(receipt),
+                      snapshot_sha256=digest(receipt['after']), checked_files=usable)
+        if plan.get('catalog'):
+            catalog = self.catalog_state()
+            ensure(catalog, 'Live catalog disappeared: STOP')
+            result['catalog_snapshot'] = catalog['active_sha256']
+        return result
 
     def checkpoint_http(self, plan, go, state, files):
         with self.lock():
-            ensure(state == self.http_state(plan, go), 'HTTP verification state changed: STOP')
+            ensure(state['phase'] == 'awaiting_http_verify' and state == self.http_state(plan, go),
+                   'HTTP verification state changed: STOP')
             run = self.run(plan['release_id'])
             manifest = json.loads(regular(run / 'manifest.json'))
             ensure(files and set(files) <= set(http_files(manifest, plan, 'full')) - set(HTTP_CRITICAL_FILES),
@@ -860,9 +1038,9 @@ class Manager:
         if policy in (APPROVED_HTACCESS_SHA256, CATALOG_HTACCESS_SHA256):
             ensure(matrix.get('status') == 'PASS' and matrix.get('cases') == HTTP_MATRIX_CASES[profile],
                    'Incomplete HTTP route coverage')
-        if 'publisher_runtime_migration' in plan:
+        if plan.get('catalog') or 'publisher_runtime_migration' in plan:
             ensure(re.fullmatch('[a-f0-9]{64}', evidence.get('catalog_snapshot') or ''),
-                   'Live catalog HTTP evidence required for publisher runtime migration')
+                   'Live catalog HTTP evidence required')
         names = http_files(manifest, plan, profile)
         ensure(evidence.get('status') == 'PASS' and evidence.get('package_sha256') == plan['package_sha256']
                and evidence.get('plan_sha256') == plan['sha256'] and evidence.get('snapshot_sha256') == digest(receipt['after'])
@@ -872,11 +1050,15 @@ class Manager:
 
     def attest(self, plan, go, state, evidence):
         with self.lock():
-            ensure(state == self.http_state(plan, go), 'HTTP verification state changed: STOP')
+            ensure(state['phase'] == 'awaiting_http_verify' and state == self.http_state(plan, go),
+                   'HTTP verification state changed: STOP')
             run = self.run(plan['release_id'])
             receipt = self.receipt(run)
             manifest = json.loads(regular(run / 'manifest.json'))
             self.validate_http_evidence(plan, manifest, receipt, evidence)
+            if plan.get('catalog'):
+                ensure(evidence.get('catalog_snapshot') == state['catalog_snapshot'],
+                       'Catalog advanced during verify: retry verify against the new snapshot')
             receipt.pop('http_progress', None)
             receipt['phase'] = 'verified'
             receipt['http'] = dict(evidence, release_phase='verified')
@@ -895,29 +1077,36 @@ class Manager:
                'Active catalog requires catalog-compatible rollback; stop the catalog separately before legacy recovery')
         snapshot = self.snapshot(base['snapshot']['runtime_identity'])
         target = {n:v['sha256'] for n,v in base['snapshot']['public'].items()}
-        publisher_runtime = 'publisher_runtime_migration' in base
-        runtime_changes, documents = reviewed_publisher_scope(base['commit'], r['package_sha256']) if publisher_runtime else ({}, {})
-        self.guard_catalog_target(target, snapshot['public'], runtime_changes=runtime_changes)
+        catalog = self.catalog_state()
+        if catalog:
+            ensure(CATALOG_PUBLIC_FILES <= set(target), 'Rollback target lacks compatible catalog routes')
+        shared = self.shared_registration()
+        if shared:
+            ensure(not any(c['path'] in SHARED_FILES for c in base['changes']),
+                   'Historical rollback changes shared files: separate component recovery required')
+            self.shared_readback(snapshot, shared['component'])
         plan=dict(schema='dom-plan/v1',action='rollback',domain=DOMAIN,release_id=release_id,package_sha256=r['package_sha256'],
-                  receipt_sha256=digest(r),snapshot=snapshot,policy_sha256=digest(self.policy))
-        if publisher_runtime:
-            self.verify_record(run)
-            ensure(all(target.get(n) == old for n, old in {**runtime_changes, **documents}.items()),
-                   'Publisher runtime rollback requires the exact reviewed migration')
-            # Plan against the live publisher state, which may have advanced since the release.
-            plan['publisher_runtime_migration'] = self.publisher_runtime_state()
+                  receipt_sha256=digest(r),snapshot=snapshot,policy_sha256=digest(self.policy),catalog=catalog)
         plan['sha256']=digest(plan)
         return dict(plan=plan,go=self.go(plan))
 
     def rollback(self, plan, go):
         self.check_plan(plan,'rollback',go)
-        catalog = plan.get('publisher_runtime_migration')
+        catalog = plan.get('catalog')
         with self.lock(publisher_runtime=catalog is not None):
             ensure(self.rollback_plan(plan['release_id'])['plan']==plan, 'Rollback plan drift')
             run=self.run(plan['release_id']);return self.restore(run,self.receipt(run),catalog)
 
     def status(self, release_id):
-        run=self.run(release_id);r=self.receipt(run)
+        pointer = self.root/'current.json'
+        if release_id is None:
+            if not pointer.exists():
+                return dict(phase='no_current_release', managed=self.list_backups())
+            release_id = json.loads(regular(pointer))['release_id']
+        run=self.run(release_id)
+        if not run.exists():
+            return dict(phase='not_reserved', release_id=release_id)
+        r=self.receipt(run)
         result={k:r[k] for k in ['schema','release_id','package_sha256','phase','created_unix','backup_sha256'] if k in r}
         if (run/'pruned.json').exists():
             result['phase']='pruned';result['receipt_phase']=r['phase'];return result
@@ -925,43 +1114,66 @@ class Manager:
         current=json.loads(regular(self.root/'current.json')) if (self.root/'current.json').exists() else None
         result['is_current']=bool(current and current['release_id']==release_id)
         if result['is_current'] and r['phase'] in ['verified','awaiting_http_verify']:
-            try:matches=self.snapshot(r['after']['runtime_identity'])==r['after']
-            except Exception:matches=False
+            try:
+                current_snapshot = self.snapshot(r['after']['runtime_identity'])
+                registration = self.shared_registration()
+                matches = self.matches_snapshot(r['after'], current_snapshot, shared=registration is not None)
+                result['catalog'] = self.catalog_state()
+                result['baseline_receipt'] = registration
+            except Exception:
+                matches = False
             result['current_files_match_receipt']=matches
             if not matches:result['receipt_phase']=r['phase'];result['phase']='drifted'
+        if r['schema'] == 2:
+            result['receipt'] = {key: r[key] for key in ('schema', 'release_id', 'phase', 'created_unix',
+                                 'package_sha256', 'backup_sha256', 'go_sha256', 'http') if key in r}
+            plan = json.loads(regular(run/'plan.json'))
+            result['receipt'].update({key: plan[key] for key in ('commit', 'tree', 'manifest_sha256', 'catalog', 'shared')})
+            result['receipt']['plan_sha256'] = plan['sha256']
+            result['receipt']['qa_sha256'] = digest(plan['qa'])
         return result
 
     def verify_record(self, run):
         # A terminal/verified label is never sufficient evidence of a restore point.
         real(run);ensure(run.is_dir() and stat.S_IMODE(run.stat().st_mode)==0o700, 'Unsafe run directory')
         present={path.name for path in run.iterdir()}
+        interrupted_receipt = temporary_name('receipt.json')
+        if interrupted_receipt in present:
+            safe_temporary(run/interrupted_receipt)
+            present.remove(interrupted_receipt)
         ensure(present<=RUN_FILES, 'Unknown run member: STOP')
-        for path in run.iterdir():
-            ensure(meta(path)['mode']==0o600, 'Run files must be regular private 0600 files')
+        for name in present:
+            ensure(meta(run/name)['mode']==0o600, 'Run files must be regular private 0600 files')
         ensure({'receipt.json','package.tar.gz','manifest.json','plan.json'}<=present, 'Incomplete release record: STOP')
         receipt=self.receipt(run)
         phase=receipt['phase']
-        ensure(receipt['schema']==1 and receipt['release_id']==run.name
+        ensure(receipt['schema'] in (1, 2) and receipt['release_id']==run.name
                and phase in BACKED_UP_PHASES|{'reserved'}, 'Receipt identity/phase mismatch')
         # Existing immutable release records retain their exact v1 policy.
         # This is never used by build/verify/apply for a new package.
         raw=regular(run/'package.tar.gz');manifest,_=verify_package(raw,receipt['package_sha256'],historical=True)
         ensure(json.loads(regular(run/'manifest.json'))==manifest, 'Stored manifest differs from package')
         plan=json.loads(regular(run/'plan.json'));unsigned=dict(plan);supplied=unsigned.pop('sha256')
-        ensure(supplied==digest(unsigned) and plan['schema']=='dom-plan/v1'
+        modern = manifest['schema'] == V2
+        ensure(supplied==digest(unsigned) and plan['schema'] == ('dom-plan/v2' if modern else 'dom-plan/v1')
+               and receipt['schema'] == (2 if modern else 1)
                and plan['action']=='apply' and plan['domain']==DOMAIN
                and plan['release_id']==run.name and plan['package_sha256']==receipt['package_sha256']
                and plan['commit']==manifest['commit'] and plan['package_bytes']==len(raw)
                and plan['snapshot_sha256']==digest(plan['snapshot'])
                and plan['snapshot']['runtime_identity']==manifest['runtime_identity']
                and receipt['go_sha256']==sha(self.go(plan).encode()), 'Receipt/plan/package mismatch')
+        if modern:
+            validate_qa(plan['qa'], manifest, receipt['package_sha256'])
+            ensure(plan['manifest_sha256'] == digest(manifest) and plan['tree'] == manifest['tree']
+                   and all(row['path'] not in SHARED_FILES for row in plan['changes']), 'Manifest contract record mismatch')
         if phase in BACKED_UP_PHASES or {'backup.json','backup.tar.gz'} & present:
             ensure(RUN_FILES<=present, 'Incomplete backup record: STOP')
             backup,files=self.verify_backup(run)
             ensure(json.loads(regular(run/'backup.json'))['sha256']==receipt.get('backup_sha256'), 'Receipt backup SHA mismatch')
         else:backup=files=None
         if phase in ['verified','awaiting_http_verify']:
-            after=receipt['after'];wanted={n:manifest['files']['public/'+n] for n in manifest['public_allowlist']}
+            after=receipt['after'];wanted=self.expected_public(manifest,plan)
             ensure({n:v['sha256'] for n,v in after['public'].items() if n!='.envrc'}==wanted, 'Receipt after-state differs from manifest')
             ensure(after['runtime_identity']==manifest['runtime_identity'], 'Receipt runtime identity mismatch')
             self.protect_unchanged(plan['snapshot'],after)
@@ -983,7 +1195,15 @@ class Manager:
         real(self.root);rows=[]
         for run in sorted(self.root.iterdir()):
             real(run)
-            if run.name in ['lock','current.json']:continue
+            if run.name in ('lock', 'current.json', 'shared-report.json'):
+                continue
+            if run.name == 'shared-receipts':
+                ensure(run.is_dir() and stat.S_IMODE(run.stat().st_mode) == 0o700
+                       and run.stat().st_uid == os.getuid(), 'Unsafe shared receipt directory')
+                continue
+            if run.name in {temporary_name(n) for n in ('current.json', 'shared-report.json')}:
+                safe_temporary(run)
+                continue
             ensure(run.is_dir(),'Unknown manager entry: STOP');validate_id(run.name)
             r=self.receipt(run)
             ensure(r['release_id']==run.name,'Receipt identity mismatch')
@@ -1060,14 +1280,21 @@ class Manager:
         return dict(phase='pruned',release_ids=[r['release_id'] for r in plan['candidates']])
 
 
-def dispatch(request):
-    manager=Manager(policy=request['policy']);op=request['operation'];p=request.get('plan')
-    if op=='preflight':return manager.preflight(request['manifest'],request['package_bytes'],
-        publisher_runtime=request.get('publisher_runtime',False),package_sha=request.get('package_sha256'))
-    if op=='plan':return manager.plan(request['release_id'],request['manifest'],request['package_sha256'],request['package_bytes'],
-        publisher_runtime=request.get('publisher_runtime',False))
-    if op=='status':return manager.status(request['release_id'])
-    if op=='apply':return manager.apply(base64.b64decode(request['payload']),p,request['go'])
+def dispatch(request, home=HOME):
+    manager=Manager(home=home, policy=request['policy']);op=request['operation'];p=request.get('plan')
+    if op in ('preflight', 'plan'):
+        manifest = request['manifest']
+        ensure(manifest['schema'] == V2, 'New releases require a v2 manifest')
+        if op == 'preflight':
+            return manager.preflight(manifest, request['package_bytes'])
+        return manager.plan(request['release_id'], manifest, request['package_sha256'], request['package_bytes'],
+                            qa=request.get('qa'))
+    if op=='status':return manager.status(request.get('release_id'))
+    if op=='baseline-plan':return manager.baseline_plan(request['release_id'], request['component'])
+    if op=='baseline':return manager.adopt_baseline(p, request['go'])
+    if op=='apply':
+        ensure(p['schema'] == 'dom-plan/v2', 'New releases require a v2 plan')
+        return manager.apply(base64.b64decode(request['payload']),p,request['go'])
     if op=='http-state':return manager.http_state(p,request['go'])
     if op=='http-checkpoint':return manager.checkpoint_http(p,request['go'],request['state'],request['files'])
     if op=='attest':return manager.attest(p,request['go'],request['state'],request['evidence'])

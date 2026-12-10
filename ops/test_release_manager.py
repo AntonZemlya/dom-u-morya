@@ -1248,4 +1248,153 @@ class SMTPMigration(unittest.TestCase):
         self.assertEqual((self.private / 'state/state.json').read_bytes(), b'mutable-current')
 
 
+    def invoke_cli(self, command, review=None, preflight=None):
+        policy = self.home / 'fixture-policy.json'
+        policy.write_bytes(c.canonical(self.policy))
+        argv = ['release_manager.py', 'release', command, '--policy', str(policy)]
+        if command == 'smtp-apply':
+            archive = self.home / 'fixture-package.tar.gz'
+            archive.write_bytes(self.raw)
+            plan = self.home / 'fixture-smtp-plan.json'
+            plan.write_bytes(c.canonical(review))
+            argv += ['--archive', str(archive), '--sha', c.sha(self.raw),
+                     '--qa', str(self.home / 'synthetic-qa.json'), '--plan', str(plan),
+                     '--go', review['go']]
+        else:
+            argv += ['--release-id', 'smtp-security-001']
+        calls = []
+        def remote(operation, policy, **fields):
+            calls.append(operation)
+            return c.dispatch(dict(operation=operation, policy=policy, **fields), self.home)
+        with patch.object(sys, 'argv', argv), patch.object(cli, 'remote', side_effect=remote), \
+                patch.object(c, 'Manager', return_value=self.m), \
+                patch.object(cli, 'read_qa', return_value={}), \
+                patch.object(cli, 'http_preflight', side_effect=preflight) as http, \
+                patch.object(sys, 'stdout', new_callable=io.StringIO) as stdout:
+            cli.main()
+            return json.loads(stdout.getvalue()), calls, http.call_count
+
+    def test_cli_resumes_unready_intermediate_pair_and_checks_http_afterwards(self):
+        review = self.review()
+        original = c.atomic
+        def interrupt(path, *args, **kwargs):
+            if Path(path) == self.doc / 'api/smtp-manifest.php':
+                raise RuntimeError('fixture interrupted switch')
+            return original(path, *args, **kwargs)
+        with patch.object(c, 'atomic', side_effect=interrupt):
+            with self.assertRaisesRegex(RuntimeError, 'fixture interrupted'):
+                self.m.smtp_migration_apply(self.raw, review['plan'], review['go'])
+        self.assertIn(self.new_identity.encode(), (self.private / 'config.php').read_bytes())
+        self.assertNotIn(self.new_identity.encode(), (self.doc / 'api/smtp-manifest.php').read_bytes())
+        def ready(*args, **kwargs):
+            # Models the live readiness rejection when the pair is inconsistent.
+            config_new = self.new_identity.encode() in (self.private / 'config.php').read_bytes()
+            manifest_new = self.new_identity.encode() in (self.doc / 'api/smtp-manifest.php').read_bytes()
+            self.assertEqual(config_new, manifest_new, 'HTTP preflight blocked recovery')
+            return {'status': 'PASS'}
+        result, calls, checks = self.invoke_cli('smtp-apply', review, ready)
+        self.assertEqual(calls, ['smtp-status', 'smtp-apply'])
+        self.assertEqual(checks, 1)
+        self.assertEqual(result['status'], 'REGISTERED')
+        self.assertEqual(result['http']['status'], 'PASS')
+        result, calls, checks = self.invoke_cli('smtp-rollback-plan')
+        self.assertEqual(calls, ['smtp-rollback-plan'])
+        self.assertEqual(checks, 0)
+        self.assertEqual(result['plan']['action'], 'smtp-rollback')
+
+    def test_interrupted_preparation_never_reserves_partial_backup(self):
+        review = self.review()
+        original = c.atomic
+        def interrupt(path, *args, **kwargs):
+            if Path(path).name == 'old-config.php':
+                raise RuntimeError('fixture interrupted preparation')
+            return original(path, *args, **kwargs)
+        with patch.object(c, 'atomic', side_effect=interrupt):
+            with self.assertRaisesRegex(RuntimeError, 'fixture interrupted preparation'):
+                self.m.smtp_migration_apply(self.raw, review['plan'], review['go'])
+        run = self.m.root / 'smtp-migrations' / 'smtp-security-001'
+        self.assertFalse(run.exists())
+        self.assertEqual(self.m.snapshot(self.identity), self.source)
+        self.assertEqual(c.dispatch(dict(operation='smtp-status', policy=self.policy,
+                         release_id='smtp-security-001'), self.home)['status'], 'NOT_PREPARED')
+        self.assertEqual(self.m.smtp_migration_apply(self.raw, review['plan'], review['go'])['status'],
+                         'REGISTERED')
+
+    def cut_manifest_replace(self, action):
+        child = os.fork()
+        if child == 0:
+            original = c.os.replace
+            def interrupt(source, target, **kwargs):
+                if target == 'smtp-manifest.php':
+                    os._exit(79)
+                return original(source, target, **kwargs)
+            with patch.object(c.os, 'replace', side_effect=interrupt):
+                action()
+            os._exit(99)
+        _, status = os.waitpid(child, 0)
+        self.assertTrue(os.WIFEXITED(status))
+        self.assertEqual(os.WEXITSTATUS(status), 79)
+
+    def test_hard_cut_during_manifest_apply_and_rollback_preserves_queue(self):
+        review = self.review()
+        self.cut_manifest_replace(lambda: self.m.smtp_migration_apply(
+            self.raw, review['plan'], review['go']))
+        temporary = self.doc / 'api' / c.temporary_name('smtp-manifest.php')
+        self.assertTrue(temporary.exists())
+        self.assertEqual(self.m.smtp_migration_apply(self.raw, review['plan'], review['go'])['status'],
+                         'REGISTERED')
+        self.assertFalse(temporary.exists())
+        rollback = self.m.smtp_rollback_plan('smtp-security-001')
+        self.cut_manifest_replace(lambda: self.m.smtp_rollback(rollback['plan'], rollback['go']))
+        self.assertTrue(temporary.exists())
+        self.assertEqual(self.m.smtp_rollback(rollback['plan'], rollback['go'])['status'], 'ROLLED_BACK')
+        self.assertFalse(temporary.exists())
+        self.assertEqual(self.m.snapshot(self.identity), self.source)
+        self.assertEqual((self.private / 'state/state.json').read_bytes(), b'mutable-current')
+        with self.assertRaisesRegex(RuntimeError, 'rollback already'):
+            self.m.smtp_migration_apply(self.raw, review['plan'], review['go'])
+
+    def test_unrecognized_manifest_temporary_bytes_stop_recovery(self):
+        review = self.review()
+        self.cut_manifest_replace(lambda: self.m.smtp_migration_apply(
+            self.raw, review['plan'], review['go']))
+        temporary = self.doc / 'api' / c.temporary_name('smtp-manifest.php')
+        temporary.write_bytes(b'unknown external file')
+        before = (self.private / 'config.php').read_bytes()
+        with self.assertRaisesRegex(RuntimeError, 'Unexpected SMTP manifest temporary bytes'):
+            self.m.smtp_migration_apply(self.raw, review['plan'], review['go'])
+        self.assertEqual(temporary.read_bytes(), b'unknown external file')
+        self.assertEqual((self.private / 'config.php').read_bytes(), before)
+
+    def test_fresh_rollback_preserves_new_catalog_and_shared_report(self):
+        rpm = self.private / 'catalog-sync-v1'
+        rpm.mkdir(mode=0o700); (rpm / 'snapshots').mkdir(mode=0o700)
+        c.atomic(rpm / 'sync.lock', b'')
+        def publish(price):
+            data = c.canonical(dict(schema=1, lots=[dict(id='fixture', price_rub=price)]))
+            active = c.sha(data)
+            c.atomic(rpm / 'snapshots' / (active + '.json'), data)
+            c.atomic(rpm / 'state.json', c.canonical(dict(schema=1, active=active,
+                                                        publisher_owner='publisher')))
+        publish(100)
+        review = self.review()
+        self.m.smtp_migration_apply(self.raw, review['plan'], review['go'])
+        publish(200)
+        for name in c.SHARED_FILES:
+            c.atomic(self.doc / name, b'independently updated report', 0o644)
+        self.shared['component'] = {'fixture': 'updated report'}
+        rollback = self.m.smtp_rollback_plan('smtp-security-001')
+        self.assertEqual(rollback['plan']['catalog'], self.m.catalog_state())
+        publish(300)
+        with self.assertRaisesRegex(RuntimeError, 'SMTP rollback plan drift'):
+            self.m.smtp_rollback(rollback['plan'], rollback['go'])
+        fresh = self.m.smtp_rollback_plan('smtp-security-001')
+        latest = self.m.catalog_state()
+        self.m.smtp_rollback(fresh['plan'], fresh['go'])
+        self.assertEqual(self.m.catalog_state(), latest)
+        self.assertTrue(all((self.doc / name).read_bytes() == b'independently updated report'
+                            for name in c.SHARED_FILES))
+        self.assertEqual((self.private / 'state/state.json').read_bytes(), b'mutable-current')
+
+
 if __name__=='__main__':unittest.main()

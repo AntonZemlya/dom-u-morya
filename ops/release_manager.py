@@ -398,13 +398,24 @@ def main():
             plan=load(a.plan)['plan'];check_plan(plan,'smtp-migrate',a.go,policy)
             ensure(plan['schema']=='dom-smtp-plan/v1' and plan['qa']==qa
                    and plan['package_sha256']==a.sha, 'SMTP plan/package/QA mismatch')
-            http_preflight(plan['snapshot'],require_live=bool(plan['catalog']))
+            state=remote('smtp-status',policy,release_id=plan['release_id'])
+            if state['status']=='NOT_PREPARED':
+                http_preflight(plan['snapshot'],require_live=bool(plan['catalog']))
+            else:
+                ensure(state['status'] in ('PREPARED','REGISTERED')
+                       and state['plan_sha256']==plan['sha256'],
+                       'SMTP recovery requires the same active plan; inspect smtp-status')
+            # A prepared transaction may have the approved intermediate config/manifest pair.
+            # The worker validates that exact state under locks before completing it; readiness
+            # is checked afterwards so an interrupted switch cannot block its own recovery.
             result=remote('smtp-apply',policy,payload=base64.b64encode(raw).decode(),plan=plan,go=a.go)
+            result['http']=http_preflight(plan['snapshot'],require_live=bool(plan['catalog']))
     elif a.group=='release' and a.command=='smtp-status':
         ensure(a.release_id, 'SMTP migration status requires --release-id')
         result=remote('smtp-status',policy,release_id=a.release_id)
-    elif a.group=='release' and a.command=='smtp-rollback':
-        if not a.go:
+    elif a.group=='release' and a.command in ('smtp-rollback-plan','smtp-rollback'):
+        if a.command=='smtp-rollback-plan' or not a.go:
+            ensure(not a.go, 'SMTP rollback plan is read-only; use smtp-rollback to apply')
             ensure(a.release_id, 'SMTP rollback plan requires --release-id')
             result=remote('smtp-rollback-plan',policy,release_id=a.release_id)
         else:

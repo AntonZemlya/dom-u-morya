@@ -51,6 +51,13 @@ PUBLISHER_CONSENT_DOCUMENTS = {
     'privacy.html': '45e2b77b7a8317fe5aa5495c36dc49dd43992b5ce0795c5712ac081dd0c38119',
     'consent-analytics.html': '6954f43e0bc2b516522f848f5f330417619427683f7e42713d77f1655fdac94a',
 }
+# Exact presentation-only package already reviewed and merged in PR #53.
+PUBLISHER_PRESENTATION_COMMIT = '537668620c058ffcf7645bba8b5e636e8b21c02a'
+PUBLISHER_PRESENTATION_PACKAGE = 'f55e96a7da186add6919c3fef647667e0664b3e32d4f2fc02f54a43d36787305'
+PUBLISHER_PRESENTATION_BASELINE = {
+    'api/lead-core.php': '2564d8606d1e238f354572122721f851f71003136db7d32e44071d03ef080c4d',
+    'script.js': '4c95d84432c77d651376815b8c54fedca891f621f616ad9588e75ccbf8de653b',
+}
 RUN_FILES = {'receipt.json','package.tar.gz','manifest.json','plan.json','backup.tar.gz','backup.json'}
 BACKED_UP_PHASES = {'backed_up','publishing','awaiting_http_verify','verified',
                     'needs_rollback','rolling_back','rolled_back','recovery_required'}
@@ -71,6 +78,8 @@ def reviewed_publisher_scope(commit, package_sha):
         return PUBLISHER_RUNTIME_BASELINE, {}
     if pair == (PUBLISHER_CONSENT_COMMIT, PUBLISHER_CONSENT_PACKAGE):
         return PUBLISHER_CONSENT_BASELINE, PUBLISHER_CONSENT_DOCUMENTS
+    if pair == (PUBLISHER_PRESENTATION_COMMIT, PUBLISHER_PRESENTATION_PACKAGE):
+        return PUBLISHER_PRESENTATION_BASELINE, {}
     raise RuntimeError('Publisher runtime migration requires the exact reviewed commit and archive')
 
 

@@ -715,6 +715,27 @@ class Lifecycle(unittest.TestCase):
             self.assertEqual(self.catalog_bytes(), latest)
             self.assertEqual((self.doc/'privacy.html').read_bytes(), public['privacy.html'])
 
+    def test_reviewed_presentation_package_preserves_catalog_and_legal(self):
+        self.publisher_migration()
+        public = {name: (self.doc/name).read_bytes() for name in c.CATALOG_RUNTIME_FILES | c.PUBLISHER_RUNTIME_LEGAL}
+        public['.htaccess'] = self.catalog_guard
+        runtime = {name: c.sha(public[name]) for name in ('api/lead-core.php', 'script.js')}
+        candidate = {**public, 'api/lead-core.php': b'compact notification', 'script.js': b'accepted only'}
+        raw, manifest = self.package(extra=candidate)
+        with patch.multiple(c, PUBLISHER_PRESENTATION_COMMIT=manifest['commit'],
+                            PUBLISHER_PRESENTATION_PACKAGE=c.sha(raw), PUBLISHER_PRESENTATION_BASELINE=runtime):
+            with self.assertRaisesRegex(RuntimeError, 'exact reviewed commit and archive'):
+                self.m.plan('wrong-presentation', manifest, 'e'*64, len(raw), publisher_runtime=True)
+            review = self.m.plan('presentation', manifest, c.sha(raw), len(raw), publisher_runtime=True)
+            self.m.apply(raw, review['plan'], review['go'])
+            self.advance_pub(7)
+            latest = self.catalog_bytes()
+            rollback = self.m.rollback_plan('presentation')
+            self.m.rollback(rollback['plan'], rollback['go'])
+            self.assertEqual(self.catalog_bytes(), latest)
+            for name in c.PUBLISHER_RUNTIME_LEGAL:
+                self.assertEqual((self.doc/name).read_bytes(), public[name])
+
     def test_reviewed_publisher_rejects_mismatches_and_concurrent_publication(self):
         raw, manifest = self.publisher_migration()
         plan = self.m.plan('reviewed', manifest, c.sha(raw), len(raw), publisher_runtime=True)

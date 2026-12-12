@@ -394,13 +394,14 @@ function protectedAccept(array $server, string $raw, string $key, array $cfg, in
     $db = outboxDatabase($cfg);
     $attempt = \SiteLeads\attemptId($key);
     if (($body['website'] ?? null) !== '') {
-        \SiteLeads\logEvent($dir, 'dom-u-morya', $attempt, 'form', 'honeypot');
+        \SiteLeads\logEvent($dir, 'dom-u-morya', $attempt, 'form', \SiteLeads\trapReason($body, 'website'));
         reject(422, 'invalid_fields');
     }
     $hash = fn(string $value): string => hash_hmac('sha256', $value, $cfg['HMAC_SECRET']);
     $keyHash = $hash('key:'.$key);
     $proof = \SiteLeads\fingerprint($body, $cfg['HMAC_SECRET']);
-    $result = \SiteLeads\transaction($db, static function () use ($db, $dir, $now, $raw, $body, $keyHash, $proof, $hash, $server, $cfg, $attempt) {
+    $code = null;
+    $result = \SiteLeads\transaction($db, static function () use (&$code, $db, $dir, $now, $raw, $body, $keyHash, $proof, $hash, $server, $cfg, $attempt) {
         if ($replay = \SiteLeads\replay($db, $keyHash, $proof, $now)) {
             if (isset($replay['conflict'])) reject(409, 'idempotency_conflict');
             return $replay;
@@ -433,7 +434,7 @@ function protectedAccept(array $server, string $raw, string $key, array $cfg, in
                 [$bucket, $now + 600]);
         }
         $code = \SiteLeads\verify($cfg['protection'], $body, parse_url(ORIGIN, PHP_URL_HOST),
-            $dir, 'dom-u-morya', $attempt);
+            $dir, 'dom-u-morya', $attempt, server: $server);
         if (in_array($code, ['captcha_required', 'captcha_rejected'], true)) reject(422, $code);
         $id = gmdate('Ymd', $now).'-'.bin2hex(random_bytes(8));
         \SiteLeads\sql($db, "INSERT INTO dom_attempts VALUES (?,?,?,?,?,'accepted')",
@@ -443,6 +444,7 @@ function protectedAccept(array $server, string $raw, string $key, array $cfg, in
         \SiteLeads\remember($db, $keyHash, $proof, $id, $now+86400);
         return \SiteLeads\receipt($db, $id);
     });
+    if ($code !== null) \SiteLeads\logEvent($dir, 'dom-u-morya', $result['id'], 'accepted_captcha', $code);
     \SiteLeads\logEvent($dir, 'dom-u-morya', $result['id'], 'accept', $result['duplicate'] ? 'replay' : 'queued',
         \SiteLeads\states($db, $result['id']));
     return $result;

@@ -133,7 +133,7 @@ return $c+['MAIL_FROM'=>DomLead\\MAIL_FROM,'MAIL_TO'=>DomLead\\MAIL_TO,'MAIL_BCC
                 key = key or str(uuid4())
                 headers = {'Origin':origin, 'Content-Type':'application/json', 'X-Lead-Request':'1', 'X-SK-Request':'1',
                            'Idempotency-Key':key}
-                if payload is not None and site == 'yu':
+                if payload and site == 'yu':
                     payload = {'requestId':key} | payload
                 try:
                     res = urllib.request.urlopen(urllib.request.Request(origin+path,
@@ -212,6 +212,13 @@ def run(site, repo, root, samples, browser):
     with receiver(site, repo, root) as (request, endpoint, sample, db_file, origin, relay, env):
         trap = 'company' if site == 'yu' else 'website'
         assert request(endpoint, sample | {trap: 'synthetic autofill'} )[0] == 422
+        for invalid in [{}, {k:v for k,v in sample.items() if k != trap}, sample | {trap:None}, sample | {trap:[]}]:
+            assert request(endpoint, invalid)[0] == 422
+        with sqlite3.connect(db_file.parent/'lead-journal.sqlite3') as log:
+            assert dict(log.execute("SELECT code,COUNT(*) FROM events WHERE stage='form' GROUP BY code")) == {
+                'honeypot':1, 'trap_missing':2, 'trap_invalid':2}
+        with sqlite3.connect(db_file) as state:
+            assert not state.execute('SELECT 1 FROM lead_outbox').fetchone()
         for proof, code in [
             ({'captchaToken':'fixture-invalid', 'captchaFallback':'widget'}, 'captcha_rejected'),
             ({'captchaToken':'fixture-expired'}, 'captcha_rejected'),
@@ -235,6 +242,9 @@ def run(site, repo, root, samples, browser):
         assert all(status in (200, 201, 202) and result['delivery'] == 'pending' for status, result in replies), replies
         assert sorted(result['duplicate'] for _, result in replies) == [False, True]
         assert replies[0][1]['id'] == replies[1][1]['id']
+        with sqlite3.connect(db_file.parent/'lead-journal.sqlite3') as log:
+            assert log.execute("SELECT id,code FROM events WHERE stage='accepted_captcha'").fetchall() == [
+                (replies[0][1]['id'], 'verified')]
         assert request(endpoint, sample, key)[1]['duplicate'] is True
         assert request(endpoint, payload | {'name':'Другой синтетический контакт'}, key)[0] == 409
         assert request(endpoint, payload | {'name':'Другой синтетический контакт'})[0] == 422
@@ -242,9 +252,9 @@ def run(site, repo, root, samples, browser):
             rows = state.execute('SELECT payload FROM lead_outbox').fetchall()
             assert len(rows) == 1
             outbound = json.loads(rows[0][0])
-        telegram = ''.join(part.split('\n\n',1)[1] for part in outbound['telegram'])
+        telegram = ''.join((part.split('\n\n',1)[1] if len(outbound['telegram']) > 1 else part) for part in outbound['telegram'])
         assert telegram == outbound['mail']['body'].replace('\r\n', '\n')
-        for keyword in ['Телефон', 'Синтетический', 'Согласие' if site == 'yu' else 'СОГЛАСИЕ', 'Квартир' if site != 'yu' else 'корпус']:
+        for keyword in ['Телефон', 'Синтетический', sample['phone'], 'Квартир' if site != 'yu' else 'корпус']:
             assert keyword.lower() in telegram.lower(), (site, keyword)
         check_relay(site, relay, env, db_file, replies[0][1]['id'], outbound)
         if samples:
@@ -280,6 +290,8 @@ def run(site, repo, root, samples, browser):
         assert request(endpoint, legacy | {'name':'Другие данные старой вкладки'}, legacy_key)[0] == 409
         with sqlite3.connect(journal) as log:
             assert log.execute("SELECT COUNT(*) FROM events WHERE stage='captcha' AND code='captcha_legacy_unverified'").fetchone() == (1,)
+            assert dict(log.execute("SELECT id,code FROM events WHERE stage='accepted_captcha'")) == {
+                reply['id']:'captcha_settings_unavailable', first['id']:'captcha_legacy_unverified'}
         with sqlite3.connect(db_file) as state:
             assert state.execute('SELECT COUNT(*) FROM lead_outbox WHERE id=?', (first['id'],)).fetchone() == (1,)
             assert state.execute("SELECT DISTINCT channel FROM lead_deliveries WHERE id=? AND state='PENDING' ORDER BY channel",
@@ -317,4 +329,4 @@ if __name__ == '__main__':
         ns.samples.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix='lead-qa-') as temp:
         for site, repo in [('house', ROOT), ('garden', ns.garden), ('yu', ns.yu)]:
-            run(site, repo, Path(temp).resolve()/site, ns.samples, ns.browser)
+            run(site, repo.resolve(), Path(temp).resolve()/site, ns.samples, ns.browser)

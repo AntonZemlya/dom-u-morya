@@ -104,13 +104,19 @@ function recordProbe(PDO $journal, string $dir, string $site, string $probe, boo
     sql($journal, 'INSERT OR REPLACE INTO health VALUES(?,?,?)', [$probe, time(), $code]);
 }
 
+function trapReason(array $body, string $field): string
+{
+    if (!array_key_exists($field, $body)) return 'trap_missing';
+    return is_string($body[$field]) ? 'honeypot' : 'trap_invalid';
+}
+
 function attemptId(string $key): string
 {
     return substr(hash('sha256', $key), 0, 20);
 }
 
 /** Browser fallback is an unverified signal and never overrides a submitted token. */
-function verify(array $cfg, array $request, string $host, string $dir, string $site, string $id, ?callable $http = null): string
+function verify(array $cfg, array $request, string $host, string $dir, string $site, string $id, ?callable $http = null, array $server = []): string
 {
     $token = $request['captchaToken'] ?? null;
     $legacy = !array_key_exists('captchaToken', $request) && !array_key_exists('captchaFallback', $request);
@@ -119,7 +125,7 @@ function verify(array $cfg, array $request, string $host, string $dir, string $s
         'widget' => 'captcha_widget_unavailable',
         default => null,
     } : null;
-    $code ??= $legacy ? 'captcha_legacy_unverified' : captcha($cfg, $token, $host, $http);
+    $code ??= $legacy ? 'captcha_legacy_unverified' : captcha($cfg, $token, $host, $http, $server['REMOTE_ADDR'] ?? null);
     logEvent($dir, $site, $id, 'captcha', $code, [], match ($code) {
         'verified', 'captcha_rejected' => true,
         'captcha_unavailable', 'captcha_settings_unavailable', 'captcha_widget_unavailable' => false,

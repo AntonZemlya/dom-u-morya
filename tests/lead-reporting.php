@@ -112,6 +112,55 @@ try {
     sql($queue, "UPDATE lead_relay_state SET heartbeat=?,health='relay_verified'", [$first-181]);
     $summary = siteSummary($dir, $dir.'/queue.sqlite3', $active, $first, $first, $flags);
     check(in_array('Telegram — нет свежего сигнала VPS', $summary['check'], true), 'Stale VPS heartbeat is missing data');
+    // Отчёт №2. Проверка и запись в журнал могут оказаться по разные стороны 09:30.
+    $from = when('2026-12-10 09:30');
+    $to = when('2026-12-11 09:30');
+    foreach (['confirmed','technical','legacy','old','race','next'] as $id) {
+        enqueue($queue, ['id'=>$id,'body'=>'fixture'], 'ЖК', $id === 'next' ? $to : $to-1);
+    }
+    $queue->exec("UPDATE lead_deliveries SET state='SENT',updated=$to");
+    $event = static fn($ts,$id,$stage,$code) => sql($journal,
+        "INSERT INTO events(ts,site,id,stage,code) VALUES(?,'test',?,?,?)", [$ts,$id,$stage,$code]);
+    foreach (['confirmed'=>'verified','technical'=>'captcha_widget_unavailable','legacy'=>'captcha_legacy_unverified',
+        'race'=>'verified','next'=>'verified'] as $id=>$code) $event($to+1,$id,'accepted_captcha',$code);
+    $event($to,'confirmed','accepted_captcha','verified');
+    $event($to,'race','accepted_captcha','captcha_unavailable');
+    $event($from,'old','captcha','verified');
+    $event($from,'old','accept','replay');
+    $event($from,'-','form','trap_missing');
+    $event($from,'-','form','trap_invalid');
+    $event($from,'-','form','honeypot');
+    $event($from+300,'-','telegram_check','relay_missing');
+    $event(when('2026-12-11 04:11'),'-','telegram_check','relay_api_unavailable');
+    foreach (['mail'=>'ok','maintenance'=>'ok','captcha_probe'=>'reachable'] as $stage=>$code) {
+        sql($journal,'INSERT OR REPLACE INTO health VALUES(?,?,?)',[$stage,$to-($stage==='mail'?600:1800),$code]);
+    }
+    $queue->exec("UPDATE lead_relay_state SET heartbeat=$to,health='relay_verified'");
+    $summary = siteSummary($dir, $dir.'/queue.sqlite3', $from, $to, $to+2, $flags);
+    check($summary['accepted'] === 5 && $summary['captcha'] === ['verified'=>1,'technical'=>1,'legacy'=>1,'unknown'=>2],
+        'Only committed IDs, no inference from attempts, conflicts unknown');
+    check($summary['counts']['honeypot'] === 1 && $summary['counts']['other_attempts'] === 2, 'Form reasons');
+    check(siteSummary($dir,$dir.'/queue.sqlite3',$to,$to+86400,$to+86400,$flags)['captcha']['verified'] === 1, 'Next period');
+    $render = static fn($row) => reportDocument($from,$to,4,false,array_fill_keys(array_keys(SiteLeads\REPORT_SITES),$row));
+    $doc = $render($summary);
+    check($doc['send'] && !$summary['attention'] && $summary['technical'] === 2
+        && str_contains($doc['body'],'Связь восстановлена, вмешательство не требуется')
+        && !str_contains($doc['body'],'незавершённая доставка'), 'Recovered diagnostics');
+    $queue->exec("UPDATE lead_relay_state SET health='relay_api_unavailable'");
+    $doc = $render(siteSummary($dir,$dir.'/queue.sqlite3',$from,$to,$to+2,$flags));
+    check(str_contains($doc['body'],'Активные проблемы: Telegram') && !str_contains($doc['body'],'Связь восстановлена')
+        && !str_contains($doc['body'],'незавершённая доставка'), 'Live failure without pending jobs');
+    $queue->exec("UPDATE lead_deliveries SET state='UNCERTAIN' WHERE channel='mail' AND id='old'");
+    $doc = $render(siteSummary($dir,$dir.'/queue.sqlite3',$from,$to,$to+2,$flags));
+    check(str_contains($doc['body'],'Почта — незавершённая доставка') && str_contains($doc['body'],'неопределённый результат 1'), 'Active channel');
+    $retry = new PDO('sqlite::memory:');
+    reportingSchema($retry);
+    stageReport($retry,$from,$to,$lookup);
+    sendReports($retry,$to,static fn()=>'failed');
+    stageReport($retry,$from,$to+1800,$lookup);
+    sendReports($retry,$to+1800,static fn()=>'accepted');
+    check(sql($retry,"SELECT COUNT(*) FROM report_mail WHERE state='SENT' AND attempts=2")->fetchColumn() === 1
+        && sql($retry,'SELECT boundary FROM report_cursor')->fetchColumn() === $to, 'Retry retains cursor');
     $journal->exec("UPDATE coverage SET cutoff=$first WHERE kind='journal'");
     check(siteSummary($dir, $dir.'/queue.sqlite3', $active, $first, $first) === null, 'Truncated period is unavailable');
     sql($journal, "INSERT INTO notices(ts,site,stage,code) VALUES(?,'dom-u-morya','captcha','incident'),(?,'dom-u-morya','captcha','recovered')", [$first, $first+1]);

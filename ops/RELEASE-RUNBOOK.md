@@ -111,3 +111,5 @@ rel status --release-id lead-presentation-20261210
 или `recovery_required` используйте отдельный план и GO отката. Каталог мог
 продвинуться после выпуска. Откат планируется на его текущем состоянии.
 Команды и проверка резервов описаны в [RECOVERY.md](RECOVERY.md).
+
+При verified проверить поле retention и [квитанцию ротации](RETENTION.md). При WARNING не повторять apply, после устранения причины повторить verify.

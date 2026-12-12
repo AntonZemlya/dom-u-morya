@@ -103,6 +103,27 @@ class ReceiverTest(unittest.TestCase):
         result = receiver.receive(self.pub, self.staging, source=BytesIO(raw), sink=sink)
         return result, [json.loads(line) for line in sink.getvalue().splitlines()]
 
+    @unittest.skipUnless(os.environ.get('RETENTION_DIR'), 'cross-repo rotation fixture')
+    def test_rotation_distinct_restore(self):
+        target = self.home/'.realty-retention'
+        target.mkdir(mode=0o700)
+        shutil.copyfile(Path(os.environ['RETENTION_DIR'])/'rotation.py', target/'rotation.py')
+        (target/'rotation.py').chmod(0o600)
+        old = subprocess.check_output(['git', '-C', str(p.ROOT), 'show', 'f75b518:scripts/catalog_sync.py'])
+        worker = self.pub.transactions / ('legacy-worker-' + p.LEGACY_WORKER_SHA + '.py')
+        p.sync.atomic(worker, old)
+        a, b, same = [self.bundle(str(i), price, self.checked+i) for i, price in
+                      enumerate([7_100_000, 7_200_000, 7_200_000])]
+        self.pub.owner(self.legacy, 'publisher')
+        for bundle, base in [(a,self.legacy), (b,a[1]), (same,b[1])]:
+            self.assertEqual(self.deliver(bundle, base)[0], 0)
+            self.assertIn('rollback=PASS', (self.staging/'retention.log').read_text())
+        self.assertEqual(len(list(self.pub.store.snapshots.iterdir())), 2)
+        self.assertEqual(sum(self.pub.receipt(path.stem)['schema'] == 1
+                             for path in self.pub.transactions.glob('*.json')), 1)
+        self.assertEqual(worker.read_bytes(), old)
+        self.assertEqual(self.pub.restore(same[1], p.digest(same[0]))['active'], a[1])
+
     def test_receiver_cas_replay_and_previous_public_surfaces(self):
         a = self.bundle('a', 7_100_000, self.checked)
         b = self.bundle('b', 7_200_000, self.checked + 2)

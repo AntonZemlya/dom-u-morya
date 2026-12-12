@@ -515,6 +515,29 @@ class Lifecycle(unittest.TestCase):
             with self.assertRaises(OSError):self.m.rollback(p['plan'],p['go'])
         self.assertTrue((self.m.run('test-release')/'backup.tar.gz').exists())
 
+    def test_accepted_pair_resume_rollback_and_republish(self):
+        for i in range(5):
+            self.verified('release-'+str(i), version=str(i))
+        self.policy.update(rotation='accepted-pair-v1', protect_days=0)
+        failing = c.safe_unlink
+        def stop(path):
+            if path.name == 'manifest.json':
+                raise OSError('fixture')
+            failing(path)
+        with patch.object(c, 'safe_unlink', side_effect=stop):
+            self.assertIn('WARNING', self.m.rotate('release-4'))
+        self.assertIn('rollback=PASS', self.m.rotate('release-4'))
+        self.assertEqual(len(self.m.list_backups()), 2)
+        self.assertEqual(self.m.status('release-0')['phase'], 'pruned')
+        self.verified('release-5', version='5')
+        self.assertEqual(len(self.m.list_backups()), 2)
+        review = self.m.rollback_plan('release-5')
+        self.m.rollback(review['plan'], review['go'])
+        self.assertEqual(self.m.status(None)['release_id'], 'release-4')
+        self.verified('release-6', version='6')
+        self.assertEqual(len(self.m.list_backups()), 2)
+        self.assert_protected()
+
     def test_prune_minimum_pin_period_drift_and_tombstone(self):
         for index in range(5):self.verified('release-'+str(index),version=str(index))
         self.assertEqual(self.m.prune_plan()['plan']['candidates'],[])
@@ -1214,6 +1237,33 @@ class SMTPMigration(unittest.TestCase):
 
     def tearDown(self):
         Lifecycle.tearDown(self)
+
+    def test_retire_smtp_source_preserve_configuration_and_new_catalog(self):
+        publish = self.recovery_catalog()
+        review = self.review()
+        self.m.smtp_migration_apply(self.raw, review['plan'], review['go'])
+        self.policy.update(rotation='accepted-pair-v1', protect_days=0)
+        config = (self.private/'config.php').read_bytes()
+        for i in range(3):
+            files = c.unpack(self.raw)
+            data = copy.deepcopy(self.candidate)
+            files['public/index.html'] = ('v'+str(i)).encode()
+            data['files']['public/index.html'] = c.sha(files['public/index.html'])
+            files['manifest.json'] = c.canonical(data)
+            raw = c.pack(files)
+            review = self.m.plan('after-smtp-'+str(i), data, c.sha(raw), len(raw), qa={})
+            self.m.apply(raw, review['plan'], review['go'])
+            self.attest_fixture(review, data, self.m.catalog_state()['active_sha256'])
+        self.assertEqual(self.m.status('smtp-source')['phase'], 'pruned')
+        self.assertEqual(len(self.m.list_backups()), 2)
+        publish(200)
+        latest = self.m.catalog_state()
+        review = self.m.rollback_plan('after-smtp-2')
+        self.m.rollback(review['plan'], review['go'])
+        self.assertEqual((self.doc/'index.html').read_bytes(), b'v1')
+        self.assertEqual(latest, self.m.catalog_state())
+        self.assertEqual(config, (self.private/'config.php').read_bytes())
+        self.assertEqual(self.m.smtp_registration()['source_release_id'], 'smtp-source')
 
     def test_exact_go_private_migration_noop_and_rollback(self):
         review = self.review(); plan = review['plan']

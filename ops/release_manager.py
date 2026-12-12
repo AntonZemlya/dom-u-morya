@@ -239,7 +239,10 @@ def http_preflight(snapshot, *, require_live=False):
 def finish_release_http(policy, manifest, plan, go, output=None):
     state = remote('http-state', policy, plan=plan, go=go)
     if state['phase'] == 'verified':
-        return dict(phase='verified', release_id=plan['release_id'], http=state['http'])
+        result = dict(phase='verified', release_id=plan['release_id'], http=state['http'])
+        if policy.get('rotation') == 'accepted-pair-v1':
+            result.update(remote('rotate', policy, plan=plan, go=go))
+        return result
     try:
         evidence = http_verify(manifest, plan['package_sha256'], plan=plan, state=state)
     except HTTPVerificationError as error:

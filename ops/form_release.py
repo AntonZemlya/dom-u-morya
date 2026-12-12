@@ -76,8 +76,8 @@ def smoke(enabled,origin=ORIGIN,context=None):
         if fetch(p)[0] not in [403,404]:raise RuntimeError('Protected path accessible')
     if fetch('/api/lead.php')[0]!=405:raise RuntimeError('Method guard failed')
     # Deliberately invalid requests: no name, phone, checkbox or valid idempotency payload.
-    code=fetch('/api/lead.php','POST',b'{}',{'Content-Type':'application/json','Origin':ORIGIN,'X-Lead-Request':'1','Idempotency-Key':'f'*32})[0]
-    if code!=(422 if enabled else 503):raise RuntimeError('Negative API guard failed')
+    code=fetch('/api/lead.php','POST',b'{',{'Content-Type':'application/json','Origin':ORIGIN,'X-Lead-Request':'1','Idempotency-Key':'f'*32})[0]
+    if code!=(400 if enabled else 503):raise RuntimeError('Negative API guard failed')
     return dict(enabled=enabled,ready=True,negative_post=code,synthetic_mail_sent=False)
 
 def main():

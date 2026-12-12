@@ -119,7 +119,7 @@ function post(string $url, array $fields): array
     return [$error, $status, json_decode($response, true, 20)];
 }
 
-function captcha(array $cfg, mixed $token, string $host, ?callable $http = null): string
+function captcha(array $cfg, mixed $token, string $host, ?callable $http = null, mixed $peer = null): string
 {
     $secret = $cfg['server_key'] ?? '';
     if (!is_string($secret) || !preg_match('/\Aysc2_[a-zA-Z0-9_-]+\z/', $secret)) {
@@ -133,7 +133,16 @@ function captcha(array $cfg, mixed $token, string $host, ?callable $http = null)
         $http = SITE_LEADS_TEST_CAPTCHA;
     }
     try {
-        [$error, $status, $body] = ($http ?? post(...))(CAPTCHA_URL, ['secret' => $secret, 'token' => $token]);
+        $fields = ['secret' => $secret, 'token' => $token];
+        // Только адрес соединения. Заголовки клиента и адрес процесса диагностики не используем.
+        if (is_string($peer) && filter_var($peer, FILTER_VALIDATE_IP, FILTER_FLAG_GLOBAL_RANGE)) {
+            // FILTER_FLAG_GLOBAL_RANGE в PHP 8.4 пропускает multicast.
+            $bytes = inet_pton($peer);
+            if (strlen($bytes) === 4 ? ord($bytes[0]) < 224 : ord($bytes[0]) !== 255) {
+                $fields['ip'] = $peer;
+            }
+        }
+        [$error, $status, $body] = ($http ?? post(...))(CAPTCHA_URL, $fields);
     } catch (\Throwable) {
         return 'captcha_unavailable';
     }

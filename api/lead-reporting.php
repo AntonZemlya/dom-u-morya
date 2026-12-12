@@ -54,19 +54,34 @@ function siteSummary(string $dir, string $queue, int $start, int $end, int $now,
         }
         $counts = ['honeypot' => 0, 'captcha_rejected' => 0, 'captcha_required' => 0, 'captcha_unavailable' => 0, 'captcha_legacy_unverified' => 0, 'other_attempts' => 0];
         foreach (sql($log, "SELECT code,COUNT(*) AS total FROM events WHERE ts>=? AND ts<? AND
-            ((stage='form' AND code IN ('honeypot','other_attempts')) OR (stage='captcha' AND code IN ('captcha_rejected','captcha_required','captcha_unavailable','captcha_settings_unavailable','captcha_widget_unavailable','captcha_legacy_unverified')))
+            ((stage='form' AND code IN ('honeypot','other_attempts','trap_missing','trap_invalid')) OR (stage='captcha' AND code IN ('captcha_rejected','captcha_required','captcha_unavailable','captcha_settings_unavailable','captcha_widget_unavailable','captcha_legacy_unverified')))
             GROUP BY code", [$start, $end]) as $row) {
             $code = match ($row['code']) {
                 'captcha_settings_unavailable', 'captcha_widget_unavailable' => 'captcha_unavailable',
+                'trap_missing', 'trap_invalid' => 'other_attempts',
                 default => $row['code'],
             };
             $counts[$code] += (int)$row['total'];
         }
-        $accepted = (int)sql($db, 'SELECT COUNT(*) FROM lead_outbox WHERE created>=? AND created<?', [$start, $end])->fetchColumn();
+        // Период определяет запись очереди. Журнал может пополниться уже после 09:30.
+        $proofs = sql($log, "SELECT id, CASE WHEN MIN(code)=MAX(code) THEN MIN(code) END
+            FROM events WHERE stage='accepted_captcha' GROUP BY id")->fetchAll(PDO::FETCH_KEY_PAIR);
+        $captcha = array_fill_keys(['verified', 'technical', 'legacy', 'unknown'], 0);
+        foreach (sql($db, 'SELECT id FROM lead_outbox WHERE created>=? AND created<?', [$start, $end]) as $lead) {
+            $kind = match ($proofs[$lead['id']] ?? null) {
+                'verified' => 'verified',
+                'captcha_unavailable', 'captcha_settings_unavailable', 'captcha_widget_unavailable' => 'technical',
+                'captcha_legacy_unverified' => 'legacy',
+                default => 'unknown',
+            };
+            $captcha[$kind]++;
+        }
+        $accepted = array_sum($captcha);
         $delivery = [];
+        $statusById = [];
         foreach (['mail', 'telegram'] as $channel) {
             $delivery[$channel] = array_fill_keys(['delivered', 'waiting', 'failed', 'uncertain'], 0);
-            foreach (sql($db, "SELECT CASE
+            foreach (sql($db, "SELECT o.id, CASE
                 WHEN MAX(d.state='UNCERTAIN') THEN 'uncertain'
                 WHEN MAX(d.state='FAILED') THEN 'failed'
                 WHEN MAX(d.state<>'SENT') THEN 'waiting'
@@ -75,6 +90,7 @@ function siteSummary(string $dir, string $queue, int $start, int $end, int $now,
                 WHERE d.channel=? AND o.created<? GROUP BY o.id
                 HAVING (o.created>=? OR MAX(d.state<>'SENT') OR MAX(d.updated>=? AND d.updated<?))",
                 [$channel, $end, $start, $start, $end]) as $row) {
+                $statusById[$channel][$row['id']] = $row['status'];
                 $delivery[$channel][$row['status']]++;
             }
         }
@@ -89,19 +105,30 @@ function siteSummary(string $dir, string $queue, int $start, int $end, int $now,
                     [$controls['telegram_target']])->fetch(PDO::FETCH_ASSOC) ?: null;
             }
         }
-        $incidents = (int)sql($log, 'SELECT COUNT(*) FROM incidents WHERE active=1')->fetchColumn();
-        $technical = (int)sql($log, "SELECT COUNT(*) FROM events WHERE ts>=? AND ts<? AND
+        $labels = ['captcha'=>'SmartCaptcha', 'captcha_probe'=>'SmartCaptcha', 'smtp_config'=>'Настройки почты',
+            'mail'=>'Почта', 'telegram_check'=>'Связь с Telegram', 'telegram'=>'Telegram', 'maintenance'=>'Очистка'];
+        $problems = [];
+        foreach (sql($log, 'SELECT stage FROM incidents WHERE active=1') as $incident) {
+            $problems[] = ($labels[$incident['stage']] ?? 'Неизвестный этап').' — активный инцидент';
+        }
+        $errors = sql($log, "SELECT stage, id, COUNT(*) AS total, MAX(ts) AS latest FROM events WHERE ts>=? AND ts<? AND
             stage IN ('mail','telegram','telegram_check','captcha_probe','smtp_config')
-            AND code NOT IN ('confirmed','verified','reachable','ok','relay_verified','relay_cooldown')", [$start, $end])->fetchColumn();
+            AND code NOT IN ('confirmed','verified','reachable','ok','relay_verified','relay_cooldown')
+            GROUP BY stage,id", [$start, $end])->fetchAll(PDO::FETCH_ASSOC);
+        $technical = array_sum(array_column($errors, 'total'));
+        $passedAt = [];
         $check = [];
-        $unhealthy = false;
         foreach (['captcha_probe'=>'SmartCaptcha', 'mail'=>'Почта', 'telegram'=>'Telegram', 'maintenance'=>'Очистка'] as $stage => $label) {
             $row = $health[$stage] ?? null;
-            $maxAge = $stage === 'maintenance' ? 9000 : 1200;
+            $maxAge = in_array($stage, ['maintenance','captcha_probe'], true) ? 2100 : 1200;
             if ($stage === 'telegram' && $viaVps) $maxAge = RELAY_FRESH;
-            $recent = $row && $row['ts'] >= $now - $maxAge;
-            $passed = $recent && in_array($row['code'], ['ok', 'reachable', 'verified', 'relay_verified', 'relay_cooldown'], true);
-            $unhealthy = $unhealthy || !$passed;
+            $recent = $row && $row['ts'] <= $now && $row['ts'] >= $now - $maxAge;
+            $passed = $recent && match ($stage) {
+                'telegram' => $viaVps ? in_array($row['code'], ['relay_verified','relay_cooldown'], true) : $row['code'] === 'verified',
+                'captcha_probe' => $row['code'] === 'reachable',
+                default => $row['code'] === 'ok',
+            };
+            if ($passed) $passedAt[$stage] = $row['ts'];
             $description = !$recent
                 ? ($stage === 'telegram' && $viaVps ? 'нет свежего сигнала VPS' : 'нет свежих данных')
                 : (!$passed ? match ($row['code']) {
@@ -119,13 +146,34 @@ function siteSummary(string $dir, string $queue, int $start, int $end, int $now,
                 },
                 default => 'выполнена',
             });
+            if (!$passed) $problems[] = $label.' — '.$description;
             $check[] = $label.' — '.$description.($recent ? ' ('.reportTime($row['ts']).' МСК)' : '');
         }
-        $attention = $unhealthy || $incidents > 0;
-        foreach ($delivery as $row) {
-            $attention = $attention || $row['waiting'] > 0 || $row['failed'] > 0 || $row['uncertain'] > 0;
+        foreach ($delivery as $channel => $row) {
+            if ($row['waiting'] || $row['failed'] || $row['uncertain']) {
+                $problems[] = $labels[$channel].' — незавершённая доставка';
+            }
         }
-        return compact('counts', 'accepted', 'delivery', 'check', 'attention', 'technical');
+        $recovered = [];
+        foreach ($errors as $error) {
+            $stage = $error['stage'];
+            $probe = match ($stage) {
+                'telegram_check' => 'telegram', 'smtp_config' => 'mail', default => $stage,
+            };
+            if (isset($delivery[$stage])) {
+                $status = $statusById[$stage][$error['id']] ?? null;
+                if ($status === null) $problems[] = $labels[$stage].' — нет данных о результате доставки';
+                if ($status !== 'delivered') continue;
+            } elseif (($passedAt[$probe] ?? 0) <= $error['latest']) {
+                $problems[] = $labels[$stage].' — восстановление не подтверждено';
+                continue;
+            }
+            $recovered[$stage] = ($recovered[$stage] ?? 0) + $error['total'];
+        }
+        foreach ($recovered as $stage => $total) $recovered[$stage] = $labels[$stage].' — '.$total;
+        $problems = array_unique($problems);
+        $attention = (bool)$problems;
+        return compact('counts', 'accepted', 'captcha', 'delivery', 'check', 'attention', 'technical', 'problems', 'recovered');
     } catch (\Throwable) {
         return null;
     }
@@ -153,17 +201,23 @@ function reportDocument(int $start, int $end, int $number, bool $overdue, array 
         if ($row['accepted'] === 0 && $blocked === 0 && $c['captcha_unavailable'] === 0 && $unverified === 0) {
             $body[] = 'За отчётный период попыток отправки не зарегистрировано. Техническая проверка: '.$check;
         } else {
-            if ($row['accepted'] > 0 && $blocked === 0 && $error === 0 && !$row['attention']) {
+            if ($row['accepted'] > 0 && ($row['captcha']['verified'] ?? 0) === $row['accepted']
+                && $blocked === 0 && $error === 0 && !$row['attention']) {
                 $body[] = 'Заявки обрабатывались штатно. Блокировок и технических ошибок не зарегистрировано.';
             }
             $body[] = 'Техническая проверка: '.$check;
         }
+        $captcha = $row['captcha'] ?? ['verified'=>0, 'technical'=>0, 'legacy'=>0, 'unknown'=>$row['accepted']];
         array_push($body, 'Уникальные принятые заявки: '.$row['accepted'],
+            '  SmartCaptcha подтверждена: '.$captcha['verified'],
+            '  Без подтверждения: '.($captcha['technical'] + $captcha['legacy']).' (техническая причина — '.$captcha['technical'].', старая форма — '.$captcha['legacy'].')',
+            '  Результат неизвестен: '.$captcha['unknown'],
+            'Попытки отправки (включая повторы)',
             'Honeypot: '.$c['honeypot'],
             'Проверка SmartCaptcha не пройдена: '.($c['captcha_rejected'] + $c['captcha_required']),
             'Технические ошибки проверки SmartCaptcha: '.$c['captcha_unavailable'],
             'Прочие отклонённые попытки: '.($c['other_attempts'] ?? 0),
-            'Прочие технические события: '.$row['technical']);
+            'Технические события доставки и диагностики: '.$row['technical']);
         if ($unverified > 0) {
             $body[] = 'Запросы без полей SmartCaptcha: '.$unverified;
         }
@@ -171,9 +225,11 @@ function reportDocument(int $start, int $end, int $number, bool $overdue, array 
             $d = $row['delivery'][$channel];
             $body[] = $label.' — доставлено '.$d['delivered'].', ожидает '.$d['waiting'].', ошибка '.$d['failed'].', неопределённый результат '.$d['uncertain'].'.';
         }
-        $body[] = ($row['attention'] || $error > 0)
-            ? 'Требуется проверить отмеченные проверки и незавершённую доставку.'
-            : 'По текущим данным вмешательство не требуется.';
+        $body[] = 'Восстановившиеся сбои: '.(implode(', ', $row['recovered'] ?? []) ?: 'нет').'.';
+        $body[] = $row['attention']
+            ? 'Активные проблемы: '.implode('; ', $row['problems'] ?? $row['check']).'.'
+            : (!empty($row['recovered']) ? 'Связь восстановлена, вмешательство не требуется.'
+                : 'Активных проблем не выявлено.');
         $send = $send || $blocked > 0 || $error > 0 || $row['attention'];
     }
     return ['send' => $send, 'subject' => 'Защита форм ЖК — '.reportTime($end).' МСК', 'body' => implode("\r\n", $body)];

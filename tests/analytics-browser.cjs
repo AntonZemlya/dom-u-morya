@@ -98,6 +98,7 @@ async function freePort(){return new Promise(r=>{const s=net.createServer();s.li
    await p.locator('#submit-btn').click();
    await rejectedLead;
    await p.locator('#request-form[aria-busy="false"]').waitFor();
+   assert.equal(await p.evaluate(()=>window.__calls.filter(a=>a[2]==='lead_form_start').length),1);
    assert.ok(!(await p.evaluate(()=>window.__calls.some(a=>a[2]==='lead_accepted'))));
    f.controls.leadStatus=202;await p.locator('#submit-btn').click();await p.waitForFunction(()=>window.__calls.some(a=>a[2]==='lead_accepted'));
    const original=await p.evaluate(()=>JSON.parse(localStorage.getItem('domUMorya_analyticsConsent_v1')));

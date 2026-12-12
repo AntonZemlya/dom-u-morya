@@ -674,6 +674,7 @@ function sendToForm(){
   };
   updateForm();
   scrollToForm();
+  document.dispatchEvent(new Event('dom:mortgage-discuss'));
 }
 async function downloadCalc(){
   if (state.pdfBusy) return;

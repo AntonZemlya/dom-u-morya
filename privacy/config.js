@@ -5,7 +5,7 @@ export const privacyConfig=Object.freeze({
  analyticsEnabled:true, approvedProductionHosts:['zhk-dom-umorya.ru'], metricaCounterId:113992596,
  operatorPolicyApproved:true, consentEvidenceMode:'server-receipt', receiptEndpoint:'/api/analytics-consent.php',
  vendorPayloadReviewApproved:true, siteOrigin:'https://zhk-dom-umorya.ru',
- allowedEvents:['phone_click','email_click','lead_accepted','pdf_download','plan_open'],
+ allowedEvents:['phone_click','email_click','lead_accepted','pdf_download','plan_open','lead_form_start','mortgage_engaged','mortgage_discuss'],
  analyticsCookieNames:['_ym_uid','_ym_d','_ym_isad','_ym_fa','_ym_ucs','_ym_metrika_enabled','_ym_debug','_ym_hostIndex','_ym_sup_debug'],
  analyticsStorageKeys:['_ym_uid','_ym_retryReqs','_ym_synced']
 });

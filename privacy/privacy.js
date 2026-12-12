@@ -53,6 +53,20 @@ document.addEventListener('click',e=>{
  if(a.getAttribute('href')==='tel:+79529568875')lifecycle.emit('phone_click');
  if(a.getAttribute('href')==='mailto:info@anyara.ru')lifecycle.emit('email_click');
 });
+// Only actual interactions after consent. Never forward field values.
+const recorded=new Set();
+function firstGoal(goal){
+ if(!recorded.has(goal)&&lifecycle.emit(goal))recorded.add(goal);
+}
+document.addEventListener('input',event=>{
+ if(!event.isTrusted)return;
+ if(event.target.matches('#request-form :is(#name-input,#phone-input,#email-input)')&&event.target.value.trim())firstGoal('lead_form_start');
+ if(event.target.matches('#price-range,#down-range,#term-range,#rate-range'))firstGoal('mortgage_engaged');
+},true);
+document.addEventListener('click',event=>{
+ if(event.isTrusted&&event.target.closest('[data-mortgage-program],#down-auto'))firstGoal('mortgage_engaged');
+});
+document.addEventListener('dom:mortgage-discuss',()=>lifecycle.emit('mortgage_discuss'));
 for(const [dom,goal] of [['dom:lead-accepted','lead_accepted'],['dom:pdf-download','pdf_download'],['dom:plan-open','plan_open']])document.addEventListener(dom,()=>lifecycle.emit(goal));
 document.addEventListener('click',e=>{const target=e.target.closest('[data-privacy-settings]');if(target){e.preventDefault();open(target);}const choice=e.target.closest('[data-privacy-choice]');if(choice){controller.choose(choice.dataset.privacyChoice);}});
 settings.querySelector('.privacy-close').addEventListener('click',close);settings.addEventListener('cancel',e=>{e.preventDefault();close();});

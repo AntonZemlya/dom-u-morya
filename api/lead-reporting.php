@@ -7,6 +7,7 @@ use DateTimeImmutable;
 use DateTimeZone;
 use PDO;
 
+const REPORT_REVIEW_CHANNELS = ['private_review_verified','private_review_unverified'];
 const REPORT_SITES = [
     'dom-u-morya' => 'ЖК «Дом у моря»',
     'sadovye-kvartaly' => 'ЖК «Садовые кварталы»',
@@ -67,7 +68,11 @@ function siteSummary(string $dir, string $queue, int $start, int $end, int $now,
         $proofs = sql($log, "SELECT id, CASE WHEN MIN(code)=MAX(code) THEN MIN(code) END
             FROM events WHERE stage='accepted_captcha' GROUP BY id")->fetchAll(PDO::FETCH_KEY_PAIR);
         $captcha = array_fill_keys(['verified', 'technical', 'legacy', 'unknown'], 0);
-        foreach (sql($db, 'SELECT id FROM lead_outbox WHERE created>=? AND created<?', [$start, $end]) as $lead) {
+        $routes = array_fill_keys(['normal', ...REPORT_REVIEW_CHANNELS], 0);
+        foreach (sql($db, "SELECT o.id, d.channel FROM lead_outbox o LEFT JOIN lead_deliveries d
+            ON d.id=o.id AND d.channel IN ('private_review_verified','private_review_unverified') AND d.part=0
+            WHERE o.created>=? AND o.created<?", [$start, $end]) as $lead) {
+            $routes[$lead['channel'] ?? 'normal']++;
             $kind = match ($proofs[$lead['id']] ?? null) {
                 'verified' => 'verified',
                 'captcha_unavailable', 'captcha_settings_unavailable', 'captcha_widget_unavailable' => 'technical',
@@ -79,7 +84,7 @@ function siteSummary(string $dir, string $queue, int $start, int $end, int $now,
         $accepted = array_sum($captcha);
         $delivery = [];
         $statusById = [];
-        foreach (['mail', 'telegram'] as $channel) {
+        foreach (['mail', 'telegram', ...REPORT_REVIEW_CHANNELS] as $channel) {
             $delivery[$channel] = array_fill_keys(['delivered', 'waiting', 'failed', 'uncertain'], 0);
             foreach (sql($db, "SELECT o.id, CASE
                 WHEN MAX(d.state='UNCERTAIN') THEN 'uncertain'
@@ -105,17 +110,22 @@ function siteSummary(string $dir, string $queue, int $start, int $end, int $now,
                     [$controls['telegram_target']])->fetch(PDO::FETCH_ASSOC) ?: null;
             }
         }
-        $labels = ['captcha'=>'SmartCaptcha', 'captcha_probe'=>'SmartCaptcha', 'smtp_config'=>'Настройки почты',
+        $labels = ['private_review_verified'=>'Проверка с подтверждённой капчей',
+            'private_review_unverified'=>'Проверка без подтверждения капчи', 'owner_config'=>'Адрес владельца',
+            'captcha'=>'SmartCaptcha', 'captcha_probe'=>'SmartCaptcha', 'smtp_config'=>'Настройки почты',
             'mail'=>'Почта', 'telegram_check'=>'Связь с Telegram', 'telegram'=>'Telegram', 'maintenance'=>'Очистка'];
         $problems = [];
         foreach (sql($log, 'SELECT stage FROM incidents WHERE active=1') as $incident) {
             $problems[] = ($labels[$incident['stage']] ?? 'Неизвестный этап').' — активный инцидент';
         }
         $errors = sql($log, "SELECT stage, id, COUNT(*) AS total, MAX(ts) AS latest FROM events WHERE ts>=? AND ts<? AND
-            stage IN ('mail','telegram','telegram_check','captcha_probe','smtp_config')
+            stage IN ('mail','telegram','telegram_check','captcha_probe','smtp_config','private_review_verified','private_review_unverified','owner_config')
             AND code NOT IN ('confirmed','verified','reachable','ok','relay_verified','relay_cooldown')
             GROUP BY stage,id", [$start, $end])->fetchAll(PDO::FETCH_ASSOC);
-        $technical = array_sum(array_column($errors, 'total'));
+        $healthOwner = sql($log, "SELECT MAX(ts) FROM events WHERE stage='owner_config' AND code='ok'")->fetchColumn();
+        $unavailable = (int)sql($log, "SELECT COUNT(DISTINCT id) FROM events
+            WHERE stage='risk' AND code='risk_unavailable' AND ts>=? AND ts<?", [$start,$end])->fetchColumn();
+        $technical = array_sum(array_column($errors, 'total')) + $unavailable;
         $passedAt = [];
         $check = [];
         foreach (['captcha_probe'=>'SmartCaptcha', 'mail'=>'Почта', 'telegram'=>'Telegram', 'maintenance'=>'Очистка'] as $stage => $label) {
@@ -155,6 +165,7 @@ function siteSummary(string $dir, string $queue, int $start, int $end, int $now,
             }
         }
         $recovered = [];
+        $passedAt['owner_config'] = (int)$healthOwner;
         foreach ($errors as $error) {
             $stage = $error['stage'];
             $probe = match ($stage) {
@@ -173,7 +184,7 @@ function siteSummary(string $dir, string $queue, int $start, int $end, int $now,
         foreach ($recovered as $stage => $total) $recovered[$stage] = $labels[$stage].' — '.$total;
         $problems = array_unique($problems);
         $attention = (bool)$problems;
-        return compact('counts', 'accepted', 'captcha', 'delivery', 'check', 'attention', 'technical', 'problems', 'recovered');
+        return compact('unavailable', 'routes', 'counts', 'accepted', 'captcha', 'delivery', 'check', 'attention', 'technical', 'problems', 'recovered');
     } catch (\Throwable) {
         return null;
     }
@@ -201,7 +212,7 @@ function reportDocument(int $start, int $end, int $number, bool $overdue, array 
         if ($row['accepted'] === 0 && $blocked === 0 && $c['captcha_unavailable'] === 0 && $unverified === 0) {
             $body[] = 'За отчётный период попыток отправки не зарегистрировано. Техническая проверка: '.$check;
         } else {
-            if ($row['accepted'] > 0 && ($row['captcha']['verified'] ?? 0) === $row['accepted']
+            if ($row['accepted'] > 0 && ($row['routes']['normal'] ?? 0) === $row['accepted'] && ($row['captcha']['verified'] ?? 0) === $row['accepted']
                 && $blocked === 0 && $error === 0 && !$row['attention']) {
                 $body[] = 'Заявки обрабатывались штатно. Блокировок и технических ошибок не зарегистрировано.';
             }
@@ -209,6 +220,9 @@ function reportDocument(int $start, int $end, int $number, bool $overdue, array 
         }
         $captcha = $row['captcha'] ?? ['verified'=>0, 'technical'=>0, 'legacy'=>0, 'unknown'=>$row['accepted']];
         array_push($body, 'Уникальные принятые заявки: '.$row['accepted'],
+            '  Обычные (включая прежний маршрут) — '.($row['routes']['normal'] ?? $row['accepted']),
+            '  Владельцу с подтверждённой капчей — '.($row['routes']['private_review_verified'] ?? 0),
+            '  Владельцу без подтверждения капчи — '.($row['routes']['private_review_unverified'] ?? 0),
             '  SmartCaptcha подтверждена: '.$captcha['verified'],
             '  Без подтверждения: '.($captcha['technical'] + $captcha['legacy']).' (техническая причина — '.$captcha['technical'].', старая форма — '.$captcha['legacy'].')',
             '  Результат неизвестен: '.$captcha['unknown'],
@@ -217,11 +231,14 @@ function reportDocument(int $start, int $end, int $number, bool $overdue, array 
             'Проверка SmartCaptcha не пройдена: '.($c['captcha_rejected'] + $c['captcha_required']),
             'Технические ошибки проверки SmartCaptcha: '.$c['captcha_unavailable'],
             'Прочие отклонённые попытки: '.($c['other_attempts'] ?? 0),
+            'Письма с недоступной проверкой реестра — '.($row['unavailable'] ?? 0),
             'Технические события доставки и диагностики: '.$row['technical']);
         if ($unverified > 0) {
             $body[] = 'Запросы без полей SmartCaptcha: '.$unverified;
         }
-        foreach (['mail' => 'Почта', 'telegram' => 'Telegram'] as $channel => $label) {
+        foreach (['mail' => 'Почта', 'telegram' => 'Telegram', 'private_review_verified'=>'Владельцу с проверкой капчи',
+                  'private_review_unverified'=>'Владельцу без проверки капчи'] as $channel => $label) {
+            if (!isset($row['delivery'][$channel])) continue;
             $d = $row['delivery'][$channel];
             $body[] = $label.' — доставлено '.$d['delivered'].', ожидает '.$d['waiting'].', ошибка '.$d['failed'].', неопределённый результат '.$d['uncertain'].'.';
         }
@@ -278,6 +295,7 @@ function stageNotices(PDO $db, array $dirs, int $activation, int $now): void
             $stage = match ($item['stage']) {
                 'captcha','captcha_probe' => 'SmartCaptcha',
                 'mail','smtp_config' => 'Почта',
+                'private_review_verified','private_review_unverified','owner_config' => 'Почта владельца',
                 'telegram','telegram_check' => 'Telegram',
                 default => 'Обработка заявок',
             };

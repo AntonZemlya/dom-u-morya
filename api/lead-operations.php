@@ -134,7 +134,24 @@ function verify(array $cfg, array $request, string $host, string $dir, string $s
     return $code;
 }
 
-function worker(PDO $db, string $dir, string $site, array $cfg, callable $mail, array $args): int
+const REVIEW_CHANNELS = ['private_review_verified','private_review_unverified'];
+
+function ownerReady(mixed $bcc, mixed $to, mixed $from): bool
+{
+    return is_string($bcc) && filter_var($bcc, FILTER_VALIDATE_EMAIL)
+        && is_string($to) && is_string($from) && strcasecmp($bcc, $to) !== 0 && strcasecmp($bcc, $from) !== 0;
+}
+
+function mailOutcome(string $state): array
+{
+    return match ($state) {
+        'accepted' => ['SENT', 'confirmed'],
+        'failed' => ['PENDING', 'smtp_rejected'],
+        default => ['UNCERTAIN', 'smtp_unconfirmed'],
+    };
+}
+
+function worker(PDO $db, string $dir, string $site, array $cfg, callable $mail, array $args, ?callable $owner = null): int
 {
     schema($db);
     $mode = $args[1] ?? '';
@@ -202,16 +219,29 @@ function worker(PDO $db, string $dir, string $site, array $cfg, callable $mail, 
         logEvent($dir, $site, $id, $stage, $code, states($db, $id),
             $state === 'SENT' ? ($unresolved ? null : true) : false);
     };
-    $send = static fn(array $payload): array => match ($mail($payload['mail'])) {
-        'accepted' => ['SENT', 'confirmed'],
-        'failed' => ['PENDING', 'smtp_rejected'],
-        default => ['UNCERTAIN', 'smtp_unconfirmed'],
-    };
+    $send = static fn(array $payload): array => mailOutcome($mail($payload['mail']));
     if ($mode === 'mail') {
         $ready = ($cfg['smtp_ready'] ?? false) === true;
         recordProbe($journal, $dir, $site, 'mail', $ready);
-        if (!$ready) {
-            return 1;
+        foreach (REVIEW_CHANNELS as $channel) {
+            if (!sql($db, "SELECT 1 FROM lead_deliveries WHERE channel=? AND
+                (state='SENDING' OR (state='PENDING' AND due<=?)) LIMIT 1", [$channel, $now])->fetchColumn()) continue;
+            $available = $ready && $owner !== null;
+            if (!$available) logEvent($dir, $site, '-', 'owner_config', 'owner_unavailable', [], false);
+            drain($db, $dir, $channel, static function (array $payload) use ($owner, $channel, $dir, $site): array {
+                if (($payload['channel'] ?? null) !== $channel || !isset($payload['owner']['id'],
+                    $payload['owner']['subject'], $payload['owner']['body'])) {
+                    throw new \RuntimeException('route_mismatch');
+                }
+                if (($payload['reason'] ?? '') === 'risk_unavailable') {
+                    logEvent($dir, $site, $payload['owner']['id'], 'risk', 'risk_unavailable');
+                }
+                return mailOutcome($owner($payload['owner']));
+            }, $record, $available ? 10 : 0);
+        }
+        if (!$ready) return 1;
+        if ($owner !== null && sql($journal, "SELECT 1 FROM incidents WHERE stage='owner_config' AND hits>0")->fetchColumn()) {
+            logEvent($dir, $site, '-', 'owner_config', 'ok', [], true);
         }
     }
     if ($mode === 'telegram') {
@@ -244,7 +274,7 @@ function worker(PDO $db, string $dir, string $site, array $cfg, callable $mail, 
 function reconcile(PDO $db, array $args): int
 {
     [, , $id, $channel, $part, $choice, $message] = array_pad($args, 7, '');
-    if (!preg_match('/\A[a-f0-9-]{20,64}\z/', $id) || !in_array($channel, ['mail', 'telegram'], true)
+    if (!preg_match('/\A[a-f0-9-]{20,64}\z/', $id) || !in_array($channel, ['mail', 'telegram', ...REVIEW_CHANNELS], true)
         || !ctype_digit($part) || !in_array($choice, ['sent', 'retry'], true)
         || ($choice === 'sent' && $channel === 'telegram' && !preg_match('/\A[1-9][0-9]{0,15}\z/', $message))) {
         return 2;

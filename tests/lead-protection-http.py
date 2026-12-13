@@ -3,6 +3,7 @@ import argparse
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 import hashlib
+import hmac
 import json
 import os
 from pathlib import Path
@@ -18,6 +19,7 @@ import urllib.request
 from uuid import uuid4
 from zipfile import ZipFile
 
+OFFLINE = False
 ROOT = Path(__file__).resolve().parents[1]
 SITES = {
     'house': 'zhk-dom-umorya.ru',
@@ -44,9 +46,22 @@ def receiver(site, repo, root):
     private.mkdir(mode=0o700)
     state = private/'state'
     state.mkdir(mode=0o700)
-    with socket.socket() as sock:
-        sock.bind(('127.0.0.1', 0))
-        port = sock.getsockname()[1]
+    risk = (root.parent if site == 'garden' else root)/'.realty-lead-protection'
+    risk.mkdir(mode=0o700, exist_ok=True)
+    active = risk/'active'
+    active.mkdir(mode=0o700, exist_ok=True)
+    secret = os.urandom(32)
+    (active/'key.bin').write_bytes(secret)
+    (active/'key.bin').chmod(0o600)
+    data = dict(schema='realty-lead-risk/v1', key_id='fixture', created_at=1, entries=[])
+    raw = json.dumps(data, separators=(',', ':')).replace('/', '\\/').encode()
+    data['mac'] = hmac.new(secret, b'lead-risk/registry/v1\0'+raw, 'sha256').hexdigest()
+    private_file(active/'registry.json', json.dumps(data, separators=(',', ':')).replace('/', '\\/')+'\n')
+    port = 8000
+    if not OFFLINE:
+        with socket.socket() as sock:
+            sock.bind(('127.0.0.1', 0))
+            port = sock.getsockname()[1]
     origin = f'http://127.0.0.1:{port}'
     env = dict(os.environ, LEAD_FIXTURE_DIR=str(private), PHP_CLI_SERVER_WORKERS='3')
     env.update(SK_PREVIEW_PRIVATE=str(private), SK_PREVIEW_ORIGIN=origin, ZHK_U_PREVIEW_ORIGIN=origin)
@@ -124,6 +139,21 @@ return $c+['MAIL_FROM'=>DomLead\\MAIL_FROM,'MAIL_TO'=>DomLead\\MAIL_TO,'MAIL_BCC
         fixture = str(ROOT/'tests/lead-captcha-fixture.php')
         router.write_text(f"<?php require_once {json.dumps(fixture)}; return require {json.dumps(route[0])};")
         route = [str(router)]
+    if OFFLINE:
+        def request(path, payload=None, key=None):
+            key = key or str(uuid4())
+            if payload and site == 'yu':
+                payload = {'requestId':key} | payload
+            entry = {'house':repo/path.split('?')[0].lstrip('/'), 'garden':repo/'server/local-router.php',
+                     'yu':relay.with_name('index.php')}[site]
+            output = subprocess.check_output(['php','-d','disable_functions=mail,curl_init,fsockopen,stream_socket_client',
+                ROOT/'tests/offline-request.php',site,entry,path,origin,key],env=env,text=True,
+                input='' if payload is None else json.dumps(payload))
+            body, status = output.rsplit('\n',1)
+            return int(status), json.loads(body)
+        assert request(settings_url)[1]['siteKey'] == 'ysc1_fixture_public'
+        yield request, endpoint, sample, db_file, origin, relay, env
+        return
     with (root/'php.log').open('w+') as log:
         proc = subprocess.Popen(['php', '-d', f'auto_prepend_file={ROOT}/tests/lead-captcha-fixture.php',
                                  '-d', 'disable_functions=mail', '-S', f'127.0.0.1:{port}', '-t', public, *route],
@@ -257,6 +287,22 @@ def run(site, repo, root, samples, browser):
         for keyword in ['Телефон', 'Синтетический', sample['phone'], 'Квартир' if site != 'yu' else 'корпус']:
             assert keyword.lower() in telegram.lower(), (site, keyword)
         check_relay(site, relay, env, db_file, replies[0][1]['id'], outbound)
+        # Проверяем отказ реестра и неизменность маршрута после восстановления.
+        registry = (db_file.parent.parent.parent/'.realty-lead-protection/active/registry.json')
+        saved = registry.read_bytes()
+        registry.write_bytes(b'{}')
+        candidate = sample | {'captchaToken':fixture_token(site), 'name':'Проверка реестра'}
+        private_key = str(uuid4())
+        code, result = request(endpoint, candidate, private_key)
+        assert code in (200, 201, 202) and result['delivery'] == 'pending'
+        assert not any(word in json.dumps(result) for word in ('review','risk','owner','digest'))
+        registry.write_bytes(saved)
+        assert request(endpoint, candidate, private_key)[1]['duplicate'] is True
+        with sqlite3.connect(db_file) as state:
+            assert state.execute("SELECT channel,state FROM lead_deliveries WHERE id=?", (result['id'],)).fetchall() == [
+                ('private_review_verified','PENDING')]
+            review = json.loads(state.execute("SELECT payload FROM lead_outbox WHERE id=?", (result['id'],)).fetchone()[0])
+            assert review['reason'] == 'risk_unavailable' and 'mail' not in review and 'telegram' not in review
         if samples:
             (samples/f'telegram-{site}.txt').write_text('\n\n'.join(outbound['telegram'])+'\n')
         print(f'PASS {site}: explicit rejection and existing validation, protected queue, Telegram/mail parity and VPS receipts')
@@ -270,7 +316,8 @@ def run(site, repo, root, samples, browser):
             assert request(endpoint, payload | {'captchaFallback':'widget'}, key)[1]['id'] == reply['id']
             with sqlite3.connect(db_file) as state:
                 assert state.execute('SELECT COUNT(*) FROM lead_outbox WHERE id=?', (reply['id'],)).fetchone() == (1,)
-                assert state.execute("SELECT COUNT(*) FROM lead_deliveries WHERE id=? AND state='PENDING'", (reply['id'],)).fetchone()[0] >= 2
+                assert state.execute("SELECT channel,state FROM lead_deliveries WHERE id=?", (reply['id'],)).fetchall() == [
+                    ('private_review_unverified','PENDING')]
         journal = db_file.parent/'lead-journal.sqlite3'
         with sqlite3.connect(journal) as log:
             assert log.execute("SELECT COUNT(*) FROM events WHERE stage='captcha' AND code='captcha_unavailable'").fetchone() == (3,)
@@ -295,7 +342,7 @@ def run(site, repo, root, samples, browser):
         with sqlite3.connect(db_file) as state:
             assert state.execute('SELECT COUNT(*) FROM lead_outbox WHERE id=?', (first['id'],)).fetchone() == (1,)
             assert state.execute("SELECT DISTINCT channel FROM lead_deliveries WHERE id=? AND state='PENDING' ORDER BY channel",
-                                 (first['id'],)).fetchall() == [('mail',), ('telegram',)]
+                                 (first['id'],)).fetchall() == [('private_review_unverified',)]
             state.execute("CREATE TRIGGER broken_storage BEFORE INSERT ON lead_outbox BEGIN SELECT RAISE(ABORT,'fixture'); END")
         payload = sample | {'name':'Проверка недоступной записи'}
         key = str(uuid4())
@@ -324,7 +371,11 @@ if __name__ == '__main__':
     args.add_argument('--yu', required=True, type=Path)
     args.add_argument('--samples', type=Path)
     args.add_argument('--browser', action='store_true')
+    args.add_argument('--offline', action='store_true')
     ns = args.parse_args()
+    OFFLINE = ns.offline
+    if OFFLINE and ns.browser:
+        args.error('Browser tests require loopback')
     if ns.samples:
         ns.samples.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix='lead-qa-') as temp:

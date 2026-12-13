@@ -14,7 +14,10 @@ try {
     $cfg = \DomLead\config();
     $db = \DomLead\outboxDatabase($cfg);
     exit(\SiteLeads\worker($db, $cfg['STATE_DIR'], 'dom-u-morya', ['smtp_ready' => \DomLead\smtpReady($cfg)] + \DomLead\protection(),
-        static fn(array $message): string => \DomLead\smtpTransport($message, $cfg, reportState: true), $argv));
+        static fn(array $message): string => \DomLead\smtpTransport($message, $cfg, reportState: true), $argv,
+        \DomLead\enabled($cfg) && \SiteLeads\ownerReady($cfg['MAIL_BCC'] ?? null, $cfg['MAIL_TO'] ?? null, $cfg['MAIL_FROM'] ?? null)
+            ? static fn(array $message): string => \DomLead\smtpTransport($message, $cfg, controlOnly: true, reportState: true)
+            : null));
 } catch (\Throwable) {
     fwrite(STDERR, "dom-u-morya: lead worker unavailable\n");
     exit(1);

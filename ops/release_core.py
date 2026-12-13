@@ -41,7 +41,7 @@ V2 = 'dom-release/v2'
 PHP_PUBLIC = {
     'index.php', 'api/analytics-consent.php', 'api/analytics-core.php', 'api/analytics-document.php',
     'api/catalog-view.php', 'api/catalog-plan.php', 'api/form-status.php', 'api/lead.php', 'api/lead-core.php',
-    'api/lead-smtp.php', 'api/lead-delivery.php', 'api/lead-operations.php', 'api/lead-relay.php',
+    'api/lead-smtp.php', 'api/lead-delivery.php', 'api/lead-risk.php', 'api/lead-operations.php', 'api/lead-relay.php',
     'api/lead-relay-rpc.php', 'api/lead-worker.php', 'api/lead-nightly.php', 'api/smtp-manifest.php',
     'api/lead-catalog.php',
 } | SHARED_FILES

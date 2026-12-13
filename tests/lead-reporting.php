@@ -103,13 +103,13 @@ try {
     $summary = siteSummary($dir, $dir.'/queue.sqlite3', $active, $first, $first, $flags);
     check(in_array('Telegram — нет свежего сигнала VPS', $summary['check'], true), 'Direct diagnostics do not pass for VPS');
     relaySchema($queue);
-    sql($queue, "UPDATE lead_relay_state SET target=?,heartbeat=?,health='relay_verified'", [$flags['telegram_target'], $first-10]);
+    sql($queue, "UPDATE lead_relay_state SET target=?,heartbeat=?,health='relay_verified'", [$flags['telegram_target'], $first-720]);
     $summary = siteSummary($dir, $dir.'/queue.sqlite3', $active, $first, $first, $flags);
     check(str_contains(implode(' ', $summary['check']), 'связь с Jino и права группы подтверждены'), 'Matching VPS heartbeat confirms transport and group');
     sql($queue, "UPDATE lead_relay_state SET health='relay_group_unavailable'");
     $summary = siteSummary($dir, $dir.'/queue.sqlite3', $active, $first, $first, $flags);
     check(str_contains(implode(' ', $summary['check']), 'не подтвердил группу или права'), 'VPS group failure is explicit');
-    sql($queue, "UPDATE lead_relay_state SET heartbeat=?,health='relay_verified'", [$first-181]);
+    sql($queue, "UPDATE lead_relay_state SET heartbeat=?,health='relay_verified'", [$first-721]);
     $summary = siteSummary($dir, $dir.'/queue.sqlite3', $active, $first, $first, $flags);
     check(in_array('Telegram — нет свежего сигнала VPS', $summary['check'], true), 'Stale VPS heartbeat is missing data');
     // Отчёт №2. Проверка и запись в журнал могут оказаться по разные стороны 09:30.

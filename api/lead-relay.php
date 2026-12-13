@@ -8,7 +8,7 @@ use PDO;
 const RELAY_VERSION = 1;
 const RELAY_COMMAND = 'lead-telegram-v1';
 const RELAY_LEASE = 300;
-const RELAY_FRESH = 180;
+const RELAY_FRESH = 720;
 const RELAY_ATTEMPTS = 8;
 const RELAY_RETENTION = 30 * 86400;
 
@@ -90,7 +90,7 @@ function relayMaintenance(PDO $db, string $dir, string $site, array $cfg, int $n
         return;
     }
     $seen = (int)sql($db, 'SELECT heartbeat FROM lead_relay_state WHERE singleton=1')->fetchColumn();
-    if ($seen < $now - RELAY_FRESH) {
+    if ($seen > $now || $seen < $now - RELAY_FRESH) {
         relayProbe($dir, $site, 'relay_missing', $now);
     }
 }
@@ -152,7 +152,7 @@ function relayValidate(array $request, string $site): string
     $base = ['v','site','target','owner','op'];
     $specific = match ($op) {
         'status', 'claim' => [],
-        'heartbeat' => ['health'],
+        'heartbeat', 'poll' => ['health'],
         'start' => ['operation','digest','fence'],
         'receipt' => ['operation','digest','fence','outcome','code','retry','message_id'],
         default => throw new RelayRejected('protocol'),
@@ -161,6 +161,9 @@ function relayValidate(array $request, string $site): string
     if (array_diff($keys, array_keys($request)) || array_diff(array_keys($request), $keys)
         || $request['v'] !== RELAY_VERSION || $request['site'] !== $site
         || !relayToken($request['target']) || !relayToken($request['owner'], 32)) {
+        throw new RelayRejected('protocol');
+    }
+    if ($op === 'poll' && $request['health'] !== 'relay_verified') {
         throw new RelayRejected('protocol');
     }
     if ($op === 'heartbeat' && !in_array($request['health'],
@@ -320,32 +323,33 @@ function relayHandle(?PDO $db, string $dir, string $site, array $cfg, array $req
     if ($db === null) {
         throw new RelayRejected('storage');
     }
-    if (!$enabled && in_array($op, ['claim','start'], true)) {
+    if (!$enabled && in_array($op, ['claim','poll','start'], true)) {
         throw new RelayRejected('paused');
     }
+    $probe = $enabled && in_array($op, ['heartbeat','poll'], true);
     relaySchema($db);
     $lock = relayLock($dir);
     $event = null;
     try {
         $now = time();
-        $result = transaction($db, static function () use ($db, $site, $op, $request, $now, $enabled, &$event) {
+        $result = transaction($db, static function () use ($db, $site, $op, $request, $now, $probe, &$event) {
             $target = sql($db, 'SELECT target FROM lead_relay_state WHERE singleton=1')->fetchColumn();
             if ($target !== null && !hash_equals($target, $request['target'])) {
                 throw new RelayRejected('route');
             }
-            if (($op === 'claim' || ($op === 'heartbeat' && $enabled)) && $target === null) {
+            if (($op === 'claim' || $probe) && $target === null) {
                 sql($db, 'UPDATE lead_relay_state SET target=? WHERE singleton=1', [$request['target']]);
             }
-            if ($op === 'heartbeat' && $enabled) {
+            if ($probe) {
                 sql($db, 'UPDATE lead_relay_state SET heartbeat=?,health=? WHERE singleton=1', [$now,$request['health']]);
             }
-            $expired = $op === 'claim' ? relayExpire($db, $now) : [];
+            $expired = in_array($op, ['claim','poll'], true) ? relayExpire($db, $now) : [];
             if ($expired) {
                 $event = [reset($expired),'relay_lease_expired','UNCERTAIN'];
             }
             return match ($op) {
                 'heartbeat' => ['received'=>true],
-                'claim' => ['job'=>relayClaim($db,$site,$request['target'],$request['owner'],$now)],
+                'claim', 'poll' => ['job'=>relayClaim($db,$site,$request['target'],$request['owner'],$now)],
                 'start' => relayStart($db, relayClaimFor($db,$request), $now),
                 'receipt' => (static function () use ($db,$request,$now,&$event) {
                     [$received,$event] = relayReceipt($db,relayClaimFor($db,$request),$request,$now);
@@ -356,7 +360,7 @@ function relayHandle(?PDO $db, string $dir, string $site, array $cfg, array $req
     } finally {
         fclose($lock);
     }
-    if ($op === 'heartbeat' && $enabled) {
+    if ($probe) {
         relayProbe($dir,$site,$request['health'],$now);
     }
     if ($event) {

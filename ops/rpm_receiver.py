@@ -31,7 +31,7 @@ def retention(home, callback):
         if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
             raise ValueError('unsafe_rotation_module')
         raw = path.read_bytes()
-        if hashlib.sha256(raw).hexdigest() != '1821e9d41373aa1f5bfadcb5328920fcf6889ef0eb4e7a207a6a80a72358d677':
+        if hashlib.sha256(raw).hexdigest() != 'd6172c3f792cabe174b763673e44480d81e956958419cf48025de9f7eb501fcf':
             raise ValueError('rotation_sha')
         engine = type(os)('rotation')
         exec(compile(raw, str(path), 'exec'), engine.__dict__)

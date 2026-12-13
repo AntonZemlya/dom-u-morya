@@ -971,7 +971,7 @@ class Manager:
             atomic(ready/'package.tar.gz',raw)
             r=dict(schema=2 if manifest['schema'] == V2 else 1, release_id=run.name,
                    package_sha256=sha(raw), phase='backed_up', created_unix=int(time.time()),
-                   pinned=not (self.root/'current.json').exists(), go_sha256=sha(go.encode()))
+                   pinned=not self.automatic() and not (self.root/'current.json').exists(), go_sha256=sha(go.encode()))
             if (self.root/'current.json').exists():
                 r['previous_current']=json.loads(regular(self.root/'current.json'))
             r['backup_sha256']=self.backup(ready,plan,manifest)
@@ -1104,7 +1104,10 @@ class Manager:
             receipt['phase'] = 'verified'
             receipt['http'] = dict(evidence, release_phase='verified')
             self.save(run, receipt)
-        return dict(phase='verified', release_id=run.name)
+        result = dict(phase='verified', release_id=run.name)
+        if self.automatic():
+            result['retention'] = self.rotate(run.name)
+        return result
 
     def rollback_plan(self, release_id):
         run=self.run(release_id);r=self.receipt(run)
@@ -1183,6 +1186,10 @@ class Manager:
         real(run);ensure(run.is_dir() and stat.S_IMODE(run.stat().st_mode)==0o700, 'Unsafe run directory')
         present={path.name for path in run.iterdir()}
         interrupted_receipt = temporary_name('receipt.json')
+        marker_tmp = temporary_name('pruned.json')
+        if self.automatic() and marker_tmp in present:
+            safe_temporary(run/marker_tmp)
+            present.remove(marker_tmp)
         if interrupted_receipt in present:
             safe_temporary(run/interrupted_receipt)
             present.remove(interrupted_receipt)
@@ -1253,7 +1260,9 @@ class Manager:
             r=self.receipt(run)
             ensure(r['release_id']==run.name,'Receipt identity mismatch')
             if (run/'pruned.json').exists():
-                ensure({p.name for p in run.iterdir()}=={'receipt.json','pruned.json'}, 'Pruned tombstone mismatch')
+                extra = {p.name for p in run.iterdir()} - {'receipt.json', 'pruned.json'}
+                if extra:
+                    self.remaining(run, extra)
                 tombstone=json.loads(regular(run/'pruned.json'))
                 ensure(tombstone['package_sha256']==r['package_sha256']
                        and re.fullmatch('[a-f0-9]{64}',tombstone['plan_sha256']), 'Pruned receipt mismatch')
@@ -1654,8 +1663,99 @@ class Manager:
                         old_identity=source['old_identity'], config_preserved=True,
                         mutable_lead_state_untouched=True)
 
+    def automatic(self):
+        return self.policy.get('rotation') == 'accepted-pair-v1'
+
+    def remaining(self, run, extra):
+        marker = json.loads(regular(run/'pruned.json'))
+        ensure(self.automatic() and extra <= RUN_FILES - {'receipt.json'}
+               and marker['receipt'] == sha(regular(run/'receipt.json'))
+               and all(marker['remaining'][n] == sha(regular(run/n)) for n in extra),
+               'Interrupted prune mismatch')
+
+    def pair(self, rows):
+        pointer = json.loads(regular(self.root/'current.json'))
+        key = pointer['release_id']
+        available = {r['release_id'] for r in rows if r['phase'] == 'verified'}
+        ensure(key in available and all(r['phase'] in TERMINAL for r in rows), 'Unfinished release')
+        current = self.receipt(self.run(key))
+        ensure(current['package_sha256'] == pointer['package_sha256']
+               and self.status(key)['phase'] == 'verified', 'Active release drift')
+        registration = self.smtp_registration()
+        migrations = self.root/'smtp-migrations'
+        if migrations.exists():
+            for journal in migrations.iterdir():
+                real(journal)
+                record = json.loads(regular(journal/'receipt.json'))
+                ensure(record == registration or record.get('phase') == 'rolled_back', 'Unfinished SMTP migration')
+        self.rollback_plan(key)  # The current backup is self-contained, including its pre-switch manifest.
+        keep = {key}
+        previous = current.get('previous_current')
+        if previous:
+            prior = previous['release_id']
+            ensure(prior != key and prior in available, 'Missing verified rollback release')
+            before = self.receipt(self.run(prior))
+            baseline = json.loads(regular(self.run(key)/'plan.json'))['snapshot']
+            ensure(previous['package_sha256'] == before['package_sha256']
+                   and self.matches_snapshot(before['after'], baseline, shared=bool(self.shared_registration())),
+                   'Rollback baseline drift')
+            keep.add(prior)
+        else:
+            ensure(available == keep, 'Ambiguous baseline')
+        return keep
+
+    def rotate(self, release, migration=None):
+        try:
+            with self.lock(publisher_runtime=self.active_catalog()):
+                ensure(json.loads(regular(self.root/'current.json'))['release_id'] == release, 'Active moved')
+                plan = self.prune_plan()['plan']
+                ensure((migration is None or migration == plan) and plan == self.prune_plan()['plan'], 'Inventory drift')
+                targets = {self.run(row['release_id']) for row in plan['candidates']}
+                runs = targets | {self.run(row['release_id']) for row in plan['retained']}
+                for run in self.root.iterdir():
+                    if (run.name not in ('shared-receipts', 'smtp-migrations') and run.is_dir()
+                            and (run/'pruned.json').exists() and len(list(run.iterdir())) > 2):
+                        targets.add(run)
+                        runs.add(run)
+                def allocated():
+                    return sum(p.lstat().st_blocks * 512 for run in runs for p in run.iterdir())
+                before = allocated()
+                for run in sorted(targets):
+                    ensure(run.name not in {r['release_id'] for r in plan['retained']}, 'Protected restore point')
+                    marker = run/'pruned.json'
+                    if not marker.exists():
+                        names = RUN_FILES - {'receipt.json'}
+                        hashes = {n:sha(regular(run/n)) for n in names}
+                        atomic(marker, canonical(dict(plan_sha256=plan['sha256'], remaining=hashes,
+                               receipt=sha(regular(run/'receipt.json')),
+                               package_sha256=self.receipt(run)['package_sha256'])))
+                    extra = {p.name for p in run.iterdir()} - {'receipt.json', 'pruned.json'}
+                    self.remaining(run, extra)
+                    for name in sorted(extra):
+                        safe_unlink(run/name)
+                    sync_dir(run)
+                ensure(not self.prune_plan()['plan']['candidates'], 'Incomplete retirement')
+                after = allocated()
+                result = 'before={} after={} freed={} rollback=PASS'.format(before, after, max(0,before-after))
+        except Exception as exc:
+            result = 'WARNING retention '+type(exc).__name__+' rollback=NEEDS_VERIFICATION'
+        try:
+            atomic(self.private/'retention-site.json', canonical(dict(result=result)))
+        except Exception:
+            return 'WARNING receipt '+result
+        return result
+
     def prune_plan(self, now=None):
         now=int(time.time()) if now is None else now;rows=self.list_backups()
+        if self.automatic():
+            keep = self.pair(rows)
+            candidates = [r for r in rows if r['release_id'] not in keep]
+            plan = dict(schema='dom-prune/v2', domain=DOMAIN, policy_sha256=digest(self.policy),
+                        inventory_sha256=digest(rows), candidates=candidates,
+                        retained=[r for r in rows if r['release_id'] in keep],
+                        reclaim_bytes=sum(r['bytes'] for r in candidates))
+            plan['sha256'] = digest(plan)
+            return dict(plan=plan, go='GO PRUNE '+DOMAIN+' PLAN '+plan['sha256'])
         verified=sorted([r for r in rows if r['phase']=='verified'],key=lambda r:(r['created_unix'],r['release_id']),reverse=True)
         keep=set(r['release_id'] for r in verified[:self.policy['keep_verified']])
         if (self.root/'current.json').exists():keep.add(json.loads(regular(self.root/'current.json'))['release_id'])
@@ -1690,6 +1790,10 @@ class Manager:
     def prune(self, plan, go):
         clone=dict(plan);s=clone.pop('sha256')
         ensure(digest(clone)==s and go=='GO PRUNE '+DOMAIN+' PLAN '+s,'Exact prune GO required')
+        if self.automatic():
+            ensure(plan['schema'] == 'dom-prune/v2', 'Use migration plan v2')
+            pointer = json.loads(regular(self.root/'current.json'))
+            return dict(retention=self.rotate(pointer['release_id'], migration=plan))
         with self.lock():
             ensure(self.prune_plan()['plan']==plan,'Inventory/policy changed: STOP')
             # Revalidate the entire inventory before the first deletion, then keep replay tombstones.
@@ -1739,6 +1843,10 @@ def dispatch(request, home=HOME):
         return manager.apply(base64.b64decode(request['payload']),p,request['go'])
     if op=='http-state':return manager.http_state(p,request['go'])
     if op=='http-checkpoint':return manager.checkpoint_http(p,request['go'],request['state'],request['files'])
+    if op=='rotate':
+        manager.check_plan(p, 'apply', request['go'])
+        ensure(manager.automatic() and manager.http_state(p,request['go'])['phase']=='verified', 'Not confirmed')
+        return dict(retention=manager.rotate(p['release_id']))
     if op=='attest':return manager.attest(p,request['go'],request['state'],request['evidence'])
     if op=='rollback-plan':return manager.rollback_plan(request['release_id'])
     if op=='rollback':return manager.rollback(p,request['go'])

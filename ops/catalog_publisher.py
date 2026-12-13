@@ -510,6 +510,98 @@ class Publisher:
                 raise
             return self.status()
 
+    def rotate(self, engine, native, expected, manifest):
+        with self.locks():
+            self.worker_guard()
+            item = self.current()
+            require(item['active'] == native and item['publisher_package'] == manifest
+                    and self.status()['status'] == 'confirmed' and not self.status()['pending']
+                    and not item.get('started_at') and item['publisher_owner'] == 'publisher', 'not_confirmed')
+            self.check_http(item)
+            # A new observation can confirm identical bytes. Follow only the same-SHA prefix.
+            record = self.receipt(item['publisher_txn'])
+            visited = set()
+            while record['before'] and record['before']['active'] == native:
+                token = record['before']['publisher_txn']
+                require(token not in visited, 'transaction_cycle')
+                visited.add(token)
+                record = self.receipt(token)
+                require(record['candidate']['active'] == native, 'transaction_mismatch')
+            before = record['before']
+            require(before and before['active'] != native and before['active'] in item['history'],
+                    'no_previous_snapshot')
+            self.verify_installed(before, record['before_files'])
+            keep = [native, before['active']]
+            wanted = set(self.installed_files(item)) | set(self.installed_files(before))
+            pointer = self.root/'accepted-pair.json'
+            old = json.loads(engine.read(pointer)) if os.path.lexists(pointer) else {'cache': {}}
+            plan = {}
+            cache = {}
+            now = int(time.time())
+            for path in self.store.snapshots.iterdir():
+                require(path.name == path.stem+'.json' and checksum(path.stem), 'unknown_snapshot')
+                self.store.read_snapshot(path.stem)
+                if path.stem not in keep:
+                    plan[path] = engine.fingerprint(path)
+            for folder in (self.store.media, self.previews):
+                directory(folder)
+                for path in folder.iterdir():
+                    if path == self.previews:
+                        continue
+                    name = path.relative_to(self.root).as_posix()
+                    require(re.fullmatch(r'media/(?:[a-f0-9]{64}\.(?:svg|preview\.webp)|previews/[a-f0-9]{64}\.webp)', name),
+                            'unknown_media')
+                    if name in wanted or path.name.endswith('.preview.webp'):
+                        continue  # Non-content-addressed legacy previews require a separate migration.
+                    require(digest(engine.read(path)) == path.stem, 'media_drift')
+                    expiry = old['cache'].get(name, now + 7*86400)
+                    if expiry <= now:
+                        plan[path] = engine.fingerprint(path)
+                    else:
+                        cache[name] = expiry
+            # Only the newest transaction needs the complete undo record. Preserve all worker
+            # data, including any historical snapshots of a non-empty notification outbox.
+            receipts = {}
+            for path in self.transactions.iterdir():
+                if path.name == 'legacy-worker-' + LEGACY_WORKER_SHA + '.py':
+                    require(digest(read(path, 128 * 1024)) == LEGACY_WORKER_SHA, 'legacy_worker_drift')
+                    continue
+                require(path.suffix == '.json', 'unknown_transaction')
+                if path.stem == item['publisher_txn']:
+                    continue
+                txn = self.receipt(path.stem)
+                if txn.get('schema') == 'retired-v1':
+                    continue
+                require(txn['schema'] == 1 and txn['candidate']['publisher_txn'] == path.stem
+                        and checksum(txn['candidate']['active']), 'transaction_mismatch')
+                if any((state or {}).get('outbox') for state in (txn['candidate'], txn['before'])):
+                    continue
+                receipts[path] = (digest(engine.read(path)), txn['candidate']['active'])
+            roots = [self.store.snapshots, self.store.media, self.transactions]
+            size = engine.usage(roots)
+            require(self.current() == item, 'active_changed')
+            engine.save(pointer, dict(active=native, previous=before['active'], cache=cache))
+            item['history'] = keep
+            self.store.save(item)
+            def guard():
+                require(self.current() == item, 'active_changed')
+                for version in keep:
+                    self.store.read_snapshot(version)
+            batch = engine.Rotation(self.root.parent, 'catalog')
+            batch.apply(plan, guard)
+            # Collapse repeated observations to a self-contained previous distinct version first.
+            latest = self.transactions/(item['publisher_txn']+'.json')
+            full = self.receipt(item['publisher_txn'])
+            if visited:
+                full.update(before=before, before_files=record['before_files'])
+                sync.atomic(latest, sync.encode(full))
+            self.verify_installed(before, self.receipt(item['publisher_txn'])['before_files'])
+            for path, (sha, key) in receipts.items():
+                require(digest(engine.read(path)) == sha, 'transaction_changed')
+                sync.atomic(path, sync.encode(dict(schema='retired-v1', active=key, sha256=sha)))
+            guard()
+            return engine.receipt(self.root.parent, 'catalog', size, engine.usage(roots), max(0, size-engine.usage(roots)), 'PASS')
+
     def restore(self, expected, expected_package=None):
         with self.locks():
             self.worker_guard()
@@ -519,6 +611,8 @@ class Publisher:
             if item is None:
                 for path in self.transactions.glob('*.json'):
                     record = self.receipt(path.stem)
+                    if record.get('schema') == 'retired-v1':
+                        continue
                     if record['before'] is None and record['candidate']['active'] == expected:
                         self.check_http(None)
                         return self.status()
@@ -531,6 +625,17 @@ class Publisher:
             require(expected_package is None or item.get('publisher_package') == expected_package, 'restore_conflict')
             require(not item.get('started_at') and not item.get('pending_verification'), 'unfinished_worker')
             record = self.receipt(item.get('publisher_txn'))
+            pointer = self.root/'accepted-pair.json'
+            if pointer.exists() and not item.get('publisher_pending'):
+                pair = document(read(pointer, sync.MAX_STATE))
+                if pair['active'] == expected:
+                    seen = set()
+                    while record['before'] and record['before']['active'] == expected:
+                        token = record['before']['publisher_txn']
+                        require(token not in seen, 'transaction_cycle')
+                        seen.add(token)
+                        record = self.receipt(token)
+                    require(record['before']['active'] == pair['previous'], 'rollback_pair_changed')
             before = record['before']
             require(not self.jino or before is not None, 'cannot_restore_empty_jino_catalog')
             self.verify_installed(before, record['before_files'])

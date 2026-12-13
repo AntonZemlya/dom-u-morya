@@ -8,6 +8,8 @@ use PDO;
 const RELAY_VERSION = 1;
 const RELAY_COMMAND = 'lead-telegram-v1';
 const RELAY_LEASE = 300;
+// Lost start ACK: allow PREPARED to recover on the next tick (300 + 5 + 65 + 20).
+const RELAY_STARTED_LEASE = 390;
 const RELAY_FRESH = 720;
 const RELAY_ATTEMPTS = 8;
 const RELAY_RETENTION = 30 * 86400;
@@ -269,7 +271,7 @@ function relayStart(PDO $db, array $row, int $now): array
         sql($db, "UPDATE lead_deliveries SET state='SENDING',attempts=attempts+1,code='relay_started',updated=?
             WHERE id=? AND part=? AND channel='telegram'", [$now,$row['id'],$row['part']]);
         sql($db, "UPDATE lead_relay_claims SET phase='STARTED',expires=?,updated=? WHERE fence=?",
-            [$now + RELAY_LEASE,$now,$row['fence']]);
+            [$now + RELAY_STARTED_LEASE,$now,$row['fence']]);
     }
     return ['started'=>true];
 }

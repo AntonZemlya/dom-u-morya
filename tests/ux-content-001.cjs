@@ -1,6 +1,7 @@
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
 const {root,server,browser,maskMap}=require('./helpers.cjs');
 const M=require('../content-model.js'),apartments=require('../data/apartments.json');
+const media=require('../data/media.json');
 const evidence=process.env.UX_EVIDENCE_DIR;
 const out=evidence?path.resolve(evidence):null;
 const money=s=>Number(s.replace(/\D/g,''));
@@ -66,7 +67,7 @@ async function touchDriver(p){
         for(const disclosure of await p.locator('.static-category,.construction-album,.gallery-more').all())if(!await disclosure.evaluate(e=>e.open))await disclosure.locator('summary').first().click();
         for(const card of await p.locator('.plan-thumb').all())assert.equal(await card.isVisible(),true);
         assert.equal(await p.locator('#gallery .gallery-item:visible').count(),8);
-        assert.equal(await p.locator('#progress .gallery-item:visible').count(),35);
+        assert.equal(await p.locator('#progress .gallery-item:visible').count(),media.construction.reduce((total,album)=>total+album.images.length,0));
         assert.ok((await p.locator('#location noscript').innerHTML()).includes('openstreetmap'));
       }
       if(out){

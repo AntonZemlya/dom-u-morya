@@ -253,6 +253,196 @@
   ],
   "construction": [
     {
+      "month": "2026-11",
+      "title": "Ноябрь 2026",
+      "source_url": "https://sadovoe-kolco.ru/projects/mariupol/house-by-the-sea",
+      "rights_status": "owner_confirmed",
+      "rights_confirmation": {
+        "status": "owner_confirmed",
+        "confirmed_on": "2026-12-14",
+        "scope": "Ноябрьский альбом строительства 2026",
+        "evidence": "Владелец подтвердил использование ноябрьских фото на сайте и в GitHub в чате CONSTRUCTION-UPDATE-001."
+      },
+      "images": [
+        {
+          "id": "2026-11-01",
+          "title": "Ноябрь 2026 · Возвели угловые колонны каркаса",
+          "src": "assets/content/construction/bb46de5d9ef5f08c-1000.webp",
+          "width": 1000,
+          "height": 667,
+          "srcset": "assets/content/construction/bb46de5d9ef5f08c-640.webp 640w, assets/content/construction/bb46de5d9ef5f08c-1000.webp 1000w",
+          "variants": [
+            {
+              "src": "assets/content/construction/bb46de5d9ef5f08c-640.webp",
+              "width": 640,
+              "height": 427
+            },
+            {
+              "src": "assets/content/construction/bb46de5d9ef5f08c-1000.webp",
+              "width": 1000,
+              "height": 667
+            }
+          ],
+          "source_url": "https://sadovoe-kolco.ru/upload/resize_cache/iblock/fc3/1000_773_1/bq8wzddrc2tvek00xw5zgynmr2ur4mjf.jpg",
+          "origin_page": "https://sadovoe-kolco.ru/projects/mariupol/house-by-the-sea",
+          "rights_status": "owner_confirmed",
+          "rights_confirmation": {
+            "status": "owner_confirmed",
+            "confirmed_on": "2026-12-14",
+            "scope": "Ноябрьский альбом строительства 2026",
+            "evidence": "Владелец подтвердил использование ноябрьских фото на сайте и в GitHub в чате CONSTRUCTION-UPDATE-001."
+          },
+          "original_path": "media/construction/2026-11-01.jpg",
+          "sha256": "bb46de5d9ef5f08c38cb0f388e331d67250e9a0a26a4c962b0a6f3021b4a1b7b",
+          "classification": "Фото строительства",
+          "capture_date": null,
+          "album_month": "2026-11",
+          "is_cover": true
+        },
+        {
+          "id": "2026-11-02",
+          "title": "Ноябрь 2026 · Установили опоры под перекрытие",
+          "src": "assets/content/construction/57b768ffaf42cb55-1000.webp",
+          "width": 1000,
+          "height": 667,
+          "srcset": "assets/content/construction/57b768ffaf42cb55-640.webp 640w, assets/content/construction/57b768ffaf42cb55-1000.webp 1000w",
+          "variants": [
+            {
+              "src": "assets/content/construction/57b768ffaf42cb55-640.webp",
+              "width": 640,
+              "height": 427
+            },
+            {
+              "src": "assets/content/construction/57b768ffaf42cb55-1000.webp",
+              "width": 1000,
+              "height": 667
+            }
+          ],
+          "source_url": "https://sadovoe-kolco.ru/upload/resize_cache/iblock/a50/1000_773_1/mi5ra0ranyjj5205lei5hdb1k9vv3mqs.jpg",
+          "origin_page": "https://sadovoe-kolco.ru/projects/mariupol/house-by-the-sea",
+          "rights_status": "owner_confirmed",
+          "rights_confirmation": {
+            "status": "owner_confirmed",
+            "confirmed_on": "2026-12-14",
+            "scope": "Ноябрьский альбом строительства 2026",
+            "evidence": "Владелец подтвердил использование ноябрьских фото на сайте и в GitHub в чате CONSTRUCTION-UPDATE-001."
+          },
+          "original_path": "media/construction/2026-11-02.jpg",
+          "sha256": "57b768ffaf42cb55a0e147cd49db720cce265a7b00c64c2817eae26e51f7c3bb",
+          "classification": "Фото строительства",
+          "capture_date": null,
+          "album_month": "2026-11",
+          "is_cover": false
+        },
+        {
+          "id": "2026-11-03",
+          "title": "Ноябрь 2026 · Забетонировали колонны и перекрытия",
+          "src": "assets/content/construction/e8773b4f8fab24f4-1000.webp",
+          "width": 1000,
+          "height": 667,
+          "srcset": "assets/content/construction/e8773b4f8fab24f4-640.webp 640w, assets/content/construction/e8773b4f8fab24f4-1000.webp 1000w",
+          "variants": [
+            {
+              "src": "assets/content/construction/e8773b4f8fab24f4-640.webp",
+              "width": 640,
+              "height": 427
+            },
+            {
+              "src": "assets/content/construction/e8773b4f8fab24f4-1000.webp",
+              "width": 1000,
+              "height": 667
+            }
+          ],
+          "source_url": "https://sadovoe-kolco.ru/upload/resize_cache/iblock/0f9/1000_773_1/cs7ezmj8neox49yd728cjyfy72ys3cqr.jpg",
+          "origin_page": "https://sadovoe-kolco.ru/projects/mariupol/house-by-the-sea",
+          "rights_status": "owner_confirmed",
+          "rights_confirmation": {
+            "status": "owner_confirmed",
+            "confirmed_on": "2026-12-14",
+            "scope": "Ноябрьский альбом строительства 2026",
+            "evidence": "Владелец подтвердил использование ноябрьских фото на сайте и в GitHub в чате CONSTRUCTION-UPDATE-001."
+          },
+          "original_path": "media/construction/2026-11-03.jpg",
+          "sha256": "e8773b4f8fab24f49785da454c74d171c45e4e51c90639d5a1a26161e89889ce",
+          "classification": "Фото строительства",
+          "capture_date": null,
+          "album_month": "2026-11",
+          "is_cover": false
+        },
+        {
+          "id": "2026-11-04",
+          "title": "Ноябрь 2026 · Начали возводить третий этаж",
+          "src": "assets/content/construction/d8888950c1ff6a24-1000.webp",
+          "width": 1000,
+          "height": 667,
+          "srcset": "assets/content/construction/d8888950c1ff6a24-640.webp 640w, assets/content/construction/d8888950c1ff6a24-1000.webp 1000w",
+          "variants": [
+            {
+              "src": "assets/content/construction/d8888950c1ff6a24-640.webp",
+              "width": 640,
+              "height": 427
+            },
+            {
+              "src": "assets/content/construction/d8888950c1ff6a24-1000.webp",
+              "width": 1000,
+              "height": 667
+            }
+          ],
+          "source_url": "https://sadovoe-kolco.ru/upload/resize_cache/iblock/2e9/1000_773_1/edgzm34nlrrvprbtwzskfev8w7vsftf8.jpg",
+          "origin_page": "https://sadovoe-kolco.ru/projects/mariupol/house-by-the-sea",
+          "rights_status": "owner_confirmed",
+          "rights_confirmation": {
+            "status": "owner_confirmed",
+            "confirmed_on": "2026-12-14",
+            "scope": "Ноябрьский альбом строительства 2026",
+            "evidence": "Владелец подтвердил использование ноябрьских фото на сайте и в GitHub в чате CONSTRUCTION-UPDATE-001."
+          },
+          "original_path": "media/construction/2026-11-04.jpg",
+          "sha256": "d8888950c1ff6a2493a8dadd41d82e0cc60668d62fa137c892c33b23ee8cbbcf",
+          "classification": "Фото строительства",
+          "capture_date": null,
+          "album_month": "2026-11",
+          "is_cover": false
+        },
+        {
+          "id": "2026-11-05",
+          "title": "Ноябрь 2026 · Собрали опалубку для перекрытия",
+          "src": "assets/content/construction/ec7cbce55ca9f6d5-1000.webp",
+          "width": 1000,
+          "height": 667,
+          "srcset": "assets/content/construction/ec7cbce55ca9f6d5-640.webp 640w, assets/content/construction/ec7cbce55ca9f6d5-1000.webp 1000w",
+          "variants": [
+            {
+              "src": "assets/content/construction/ec7cbce55ca9f6d5-640.webp",
+              "width": 640,
+              "height": 427
+            },
+            {
+              "src": "assets/content/construction/ec7cbce55ca9f6d5-1000.webp",
+              "width": 1000,
+              "height": 667
+            }
+          ],
+          "source_url": "https://sadovoe-kolco.ru/upload/resize_cache/iblock/b26/1000_773_1/fyu3g471oia6q5m026zwa41vocldju4h.jpg",
+          "origin_page": "https://sadovoe-kolco.ru/projects/mariupol/house-by-the-sea",
+          "rights_status": "owner_confirmed",
+          "rights_confirmation": {
+            "status": "owner_confirmed",
+            "confirmed_on": "2026-12-14",
+            "scope": "Ноябрьский альбом строительства 2026",
+            "evidence": "Владелец подтвердил использование ноябрьских фото на сайте и в GitHub в чате CONSTRUCTION-UPDATE-001."
+          },
+          "original_path": "media/construction/2026-11-05.jpg",
+          "sha256": "ec7cbce55ca9f6d54418edbe82e34c89fac569b26498c02935032845a455131b",
+          "classification": "Фото строительства",
+          "capture_date": null,
+          "album_month": "2026-11",
+          "is_cover": false
+        }
+      ],
+      "date_note": "Месяц альбома застройщика; точная дата съёмки не установлена."
+    },
+    {
       "month": "2026-10",
       "title": "Октябрь 2026",
       "source_url": "https://sadovoe-kolco.ru/projects/mariupol/house-by-the-sea",
@@ -1367,5 +1557,5 @@
       "date_note": "Месяц альбома застройщика; точная дата съёмки не установлена."
     }
   ],
-  "construction_updated_on": "2026-11-15"
+  "construction_updated_on": "2026-12-14"
 }

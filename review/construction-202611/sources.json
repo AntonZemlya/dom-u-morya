@@ -1,0 +1,65 @@
+{
+  "month": "2026-11",
+  "page": "https://sadovoe-kolco.ru/projects/mariupol/house-by-the-sea",
+  "page_sha256": "a9671f9239a05983e09a4cbb49e608e0955af927b8ef993c7a92769ffd75d254",
+  "checked_at": "2026-12-14T02:36:15+03:00",
+  "rights": {
+    "status": "owner_confirmed",
+    "confirmed_on": "2026-12-14",
+    "scope": "Ноябрьский альбом строительства 2026",
+    "evidence": "Владелец подтвердил использование ноябрьских фото на сайте и в GitHub в чате CONSTRUCTION-UPDATE-001."
+  },
+  "capture_date": null,
+  "photos": [
+    {
+      "source_url": "https://sadovoe-kolco.ru/upload/resize_cache/iblock/fc3/1000_773_1/bq8wzddrc2tvek00xw5zgynmr2ur4mjf.jpg",
+      "source_sha256": "bb46de5d9ef5f08c38cb0f388e331d67250e9a0a26a4c962b0a6f3021b4a1b7b",
+      "source_bytes": 177872,
+      "source_size": [
+        1000,
+        667
+      ],
+      "fetched_at": "2026-12-14T02:37:11+03:00"
+    },
+    {
+      "source_url": "https://sadovoe-kolco.ru/upload/resize_cache/iblock/a50/1000_773_1/mi5ra0ranyjj5205lei5hdb1k9vv3mqs.jpg",
+      "source_sha256": "57b768ffaf42cb55a0e147cd49db720cce265a7b00c64c2817eae26e51f7c3bb",
+      "source_bytes": 170927,
+      "source_size": [
+        1000,
+        667
+      ],
+      "fetched_at": "2026-12-14T02:37:11+03:00"
+    },
+    {
+      "source_url": "https://sadovoe-kolco.ru/upload/resize_cache/iblock/0f9/1000_773_1/cs7ezmj8neox49yd728cjyfy72ys3cqr.jpg",
+      "source_sha256": "e8773b4f8fab24f49785da454c74d171c45e4e51c90639d5a1a26161e89889ce",
+      "source_bytes": 152488,
+      "source_size": [
+        1000,
+        667
+      ],
+      "fetched_at": "2026-12-14T02:37:11+03:00"
+    },
+    {
+      "source_url": "https://sadovoe-kolco.ru/upload/resize_cache/iblock/2e9/1000_773_1/edgzm34nlrrvprbtwzskfev8w7vsftf8.jpg",
+      "source_sha256": "d8888950c1ff6a2493a8dadd41d82e0cc60668d62fa137c892c33b23ee8cbbcf",
+      "source_bytes": 209930,
+      "source_size": [
+        1000,
+        667
+      ],
+      "fetched_at": "2026-12-14T02:37:11+03:00"
+    },
+    {
+      "source_url": "https://sadovoe-kolco.ru/upload/resize_cache/iblock/b26/1000_773_1/fyu3g471oia6q5m026zwa41vocldju4h.jpg",
+      "source_sha256": "ec7cbce55ca9f6d54418edbe82e34c89fac569b26498c02935032845a455131b",
+      "source_bytes": 163094,
+      "source_size": [
+        1000,
+        667
+      ],
+      "fetched_at": "2026-12-14T02:37:11+03:00"
+    }
+  ]
+}

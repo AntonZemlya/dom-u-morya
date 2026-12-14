@@ -1,0 +1,86 @@
+{
+  "manifest": "data/media.json",
+  "sha256": "05e421b18f7db190fdfefffbb2f5d2112d63693e4df62c623c5dc1a142cdec7d",
+  "files": {
+    "assets/content/construction/57b768ffaf42cb55-1000.webp": {
+      "sha256": "f50733a15b47aa7e8424236e5ff4824e8c526c0f5f7647a33d321924d2718d77",
+      "bytes": 173312,
+      "size": [
+        1000,
+        667
+      ]
+    },
+    "assets/content/construction/57b768ffaf42cb55-640.webp": {
+      "sha256": "8bda96a377543d6d742bb9248862525952ae8ae70beaee0c1b00f2f81c42679b",
+      "bytes": 70786,
+      "size": [
+        640,
+        427
+      ]
+    },
+    "assets/content/construction/bb46de5d9ef5f08c-1000.webp": {
+      "sha256": "9a961b758c27a783a8528fa62d7db7f10e7bec0d68318638c595202de330c020",
+      "bytes": 179048,
+      "size": [
+        1000,
+        667
+      ]
+    },
+    "assets/content/construction/bb46de5d9ef5f08c-640.webp": {
+      "sha256": "4a871c4e193634cef69ace242bd981fd89091f0c3a887c8d67b2c7ac3f54080d",
+      "bytes": 75372,
+      "size": [
+        640,
+        427
+      ]
+    },
+    "assets/content/construction/d8888950c1ff6a24-1000.webp": {
+      "sha256": "638b7c76178916319d4eca3c60a5ffd24b08b85df766538840dddde8f9635478",
+      "bytes": 220780,
+      "size": [
+        1000,
+        667
+      ]
+    },
+    "assets/content/construction/d8888950c1ff6a24-640.webp": {
+      "sha256": "301c692f2ce02632a2f01d83bf351d6d1df4e54d7b17a25686fcd25237183145",
+      "bytes": 87454,
+      "size": [
+        640,
+        427
+      ]
+    },
+    "assets/content/construction/e8773b4f8fab24f4-1000.webp": {
+      "sha256": "51dce45c42dfef6fea5bf2bc2508c09166036ed90e641bd355dc948a800bfaff",
+      "bytes": 154580,
+      "size": [
+        1000,
+        667
+      ]
+    },
+    "assets/content/construction/e8773b4f8fab24f4-640.webp": {
+      "sha256": "e9eb35353a1bad82fe83f55d24a902d1aaff56df4b0e1e9b71a65318cc9b0065",
+      "bytes": 60800,
+      "size": [
+        640,
+        427
+      ]
+    },
+    "assets/content/construction/ec7cbce55ca9f6d5-1000.webp": {
+      "sha256": "daf4a5c060ca7f148aadbdb86c54c162bded514bb74bae76bb09f5d2a5253c1a",
+      "bytes": 162436,
+      "size": [
+        1000,
+        667
+      ]
+    },
+    "assets/content/construction/ec7cbce55ca9f6d5-640.webp": {
+      "sha256": "123348c54b26f07cab143e05bd5694cf33c9b43222fb4e632a00b0d910a04530",
+      "bytes": 67016,
+      "size": [
+        640,
+        427
+      ]
+    }
+  }
+}

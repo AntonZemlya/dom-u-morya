@@ -136,10 +136,20 @@ function verify(array $cfg, array $request, string $host, string $dir, string $s
 
 const REVIEW_CHANNELS = ['private_review_verified','private_review_unverified'];
 
-function ownerReady(mixed $bcc, mixed $to, mixed $from): bool
+function ownerReady(mixed $bcc, mixed $to, mixed $from, ?string $state = null): bool
 {
-    return is_string($bcc) && filter_var($bcc, FILTER_VALIDATE_EMAIL)
-        && is_string($to) && is_string($from) && strcasecmp($bcc, $to) !== 0 && strcasecmp($bcc, $from) !== 0;
+    if (!$state) return false;
+    foreach ([$bcc, $to, $from] as $address) {
+        if (!is_string($address) || !filter_var($address, FILTER_VALIDATE_EMAIL)) return false;
+    }
+    if (!strcasecmp($bcc, $to) || !strcasecmp($bcc, $from)) return false;
+    try {
+        $base = dirname($state, 2).'/.realty-lead-protection';
+        riskDirectory($base);
+        return hash_equals(riskRead($base.'/owner.sha256', 65), ownerFingerprint($bcc));
+    } catch (\Throwable) {
+        return false;
+    }
 }
 
 function mailOutcome(string $state): array

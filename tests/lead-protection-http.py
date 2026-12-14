@@ -101,7 +101,8 @@ return $c+['MAIL_FROM'=>DomLead\\MAIL_FROM,'MAIL_TO'=>DomLead\\MAIL_TO,'MAIL_BCC
         raw = (public/'assets/lots/lots.json').read_bytes()
         lots = [dict(id=row['id'], price=row['price']) for row in json.loads(raw)[:2]]
         sample = common | dict(consentVersion='sk-lead-2026-11-18', website='', lots=lots,
-                               catalog=hashlib.sha256(raw).hexdigest(), house='2.5', finance={'mode':'cash','calculated':True,'price':6000000,'down':6000000,'monthly':0})
+                               catalog=hashlib.sha256(raw).hexdigest(), house='2.5', finance=dict(
+                                   mode='bank', calculated=True, price=6000000, down=1200000, years=20, rate=3, monthly=26621))
         settings_url = endpoint+'?captcha=1'
     else:
         endpoint = '/api/leads.php'
@@ -121,7 +122,7 @@ return $c+['MAIL_FROM'=>DomLead\\MAIL_FROM,'MAIL_TO'=>DomLead\\MAIL_TO,'MAIL_BCC
         private_file(private/'config.php', "<?php return ['key'=>str_repeat('a',64),'receipt_days'=>1];")
         db_file = state/'leads.sqlite3'
         lots = [{k: row[k] for k in ('id', 'price')} for row in json.loads(seed.read_bytes())['units'][:2]]
-        sample = common | dict(company='', items=lots, calculation={'mode':'cash'},
+        sample = common | dict(company='', items=lots, calculation=dict(mode='mortgage', price=6000000, down=1200000, years=20, rate=3),
                                catalog=hashlib.sha256(seed.read_bytes()).hexdigest(),
                                consentSha=contract['lead_consent']['sha256'])
         settings_url = endpoint+'?captcha=1'
@@ -303,6 +304,20 @@ def run(site, repo, root, samples, browser):
                 ('private_review_verified','PENDING')]
             review = json.loads(state.execute("SELECT payload FROM lead_outbox WHERE id=?", (result['id'],)).fetchone()[0])
             assert review['reason'] == 'risk_unavailable' and 'mail' not in review and 'telegram' not in review
+            owner = review['owner']
+            assert owner['replyTo'] == '' and 'сомнительная' in owner['subject']
+            header, original = owner['body'].split('\r\n\r\n', 1)
+            assert result['id'] in header and owner['subject'] in header
+            expected = outbound['mail']['body'].replace(sample['name'], candidate['name'])
+            # Время приёма двух разных заявок может попасть в соседние минуты.
+            lines = expected.splitlines(keepends=True)
+            assert lines[1].strip().endswith(' МСК') and original.splitlines()[1].endswith(' МСК')
+            lines[1] = original.splitlines(keepends=True)[1]
+            assert original == ''.join(lines)
+            details = {'house':['22825', sample.get('email'), 'Семейная ипотека', 'Telegram', '12:00–15:00'],
+                       'garden':['Подборка квартир', 'Госпрограмма ПСБ', 'Платёж в месяц'],
+                       'yu':['Пример ипотеки', 'ставка', 'платёж']}[site]
+            assert all(value in original for value in details), site
         if samples:
             (samples/f'telegram-{site}.txt').write_text('\n\n'.join(outbound['telegram'])+'\n')
         print(f'PASS {site}: explicit rejection and existing validation, protected queue, Telegram/mail parity and VPS receipts')

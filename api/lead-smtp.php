@@ -40,6 +40,11 @@ function smtpRuntime(array $cfg): void {
     foreach (['Exception','SMTP','PHPMailer'] as $class) require_once $real.'/src/'.$class.'.php';
 }
 
+function controlReady(array $cfg): bool {
+    return enabled($cfg) && ($cfg['CONTROL_MAILBOX_VERIFIED'] ?? null) === MAIL_BCC
+        && ($cfg['MAIL_BCC'] ?? null) === MAIL_BCC;
+}
+
 function smtpReady(array $cfg): bool {
     try { smtpSettings($cfg); smtpRuntime($cfg); return true; }
     catch (\Throwable) { return false; }
@@ -108,13 +113,13 @@ function smtpTransport(array $m, array $cfg, bool $controlOnly = false, ?callabl
         $mail->setFrom(MAIL_FROM, 'ЖК Дом у моря');
         $mail->Sender = MAIL_FROM;
         if ($controlOnly) {
-            if (!enabled($cfg)) return false;
+            if (!controlReady($cfg)) return $reportState ? 'failed' : false;
             $mail->addAddress($cfg['CONTROL_MAILBOX_VERIFIED']);
         } else {
             $mail->addAddress($cfg['MAIL_TO']);
             $mail->addBCC($cfg['MAIL_BCC']);
         }
-        if ($m['replyTo'] !== '') $mail->addReplyTo($m['replyTo']);
+        if (!$controlOnly && $m['replyTo'] !== '') $mail->addReplyTo($m['replyTo']);
         $mail->Subject = $m['subject'];
         if ($controlOnly) {
             $mail->Body = $m['body'];

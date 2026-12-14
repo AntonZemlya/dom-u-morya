@@ -70,6 +70,12 @@ function riskRead(string $path, int $limit): string
     }
 }
 
+/** Общая привязка получателя независима от состояния реестра. */
+function ownerFingerprint(string $address): string
+{
+    return hash('sha256', "lead-owner/v1\0".strtolower($address))."\n";
+}
+
 function riskMac(array $data, string $key): string
 {
     return hash_hmac('sha256', "lead-risk/registry/v1\0".json_encode($data, JSON_THROW_ON_ERROR), $key);
@@ -157,11 +163,9 @@ function routeLead(\PDO $db, string $state, string $captcha, mixed $peer, array 
     };
     $id = $message['id'];
     $channel = $verified ? 'private_review_verified' : 'private_review_unverified';
-    $body = [$title, gmdate('d.m.Y H:i', $now + 10800).' МСК', $label, 'ID: '.$id,
-        '', 'Имя: '.$contact['name'], 'Телефон: '.$contact['phone']];
-    if (!empty($contact['email'])) $body[] = 'Email: '.$contact['email'];
-    $owner = ['id'=>$id, 'subject'=>'[На проверку] '.$title.' — '.($verified ? 'сомнительная' : 'непроверенная').' заявка',
-        'body'=>implode("\r\n", $body), 'replyTo'=>''];
+    $subject = '[На проверку] '.$title.' — '.($verified ? 'сомнительная' : 'непроверенная').' заявка';
+    $owner = ['id'=>$id, 'subject'=>$subject, 'replyTo'=>'',
+        'body'=>$subject."\r\n".$label."\r\nID: ".$id."\r\n\r\n".$message['body']];
     $payload = json_encode(compact('owner', 'channel', 'reason'), JSON_THROW_ON_ERROR);
     sql($db, 'INSERT INTO lead_outbox (id,created,payload) VALUES (?,?,?)', [$id, $now, $payload]);
     sql($db, "INSERT INTO lead_deliveries (id,channel,part,state,due) VALUES (?,?,0,'PENDING',?)", [$id, $channel, $now]);

@@ -62,6 +62,16 @@ try{
   requestKind:'calc',email:'synthetic@example.invalid',channel:'Telegram',callTime:'12-15',calculation:{price:7117760,downPct:20,term:20,rate:6,program:'family'}};
  const post=(p=payload,key=randomUUID(),headers={})=>fetch(origin+'/api/lead.php',{method:'POST',headers:{'Content-Type':'application/json','Origin':origin,'X-Lead-Request':'1','Idempotency-Key':key,...headers},body:typeof p==='string'?p:JSON.stringify(p)});
  const status=async()=>await(await fetch(origin+'/api/form-status.php')).json();
+ reset();config();
+ const ownerTest=spawnSync(php,['-r',String.raw`require 'dist/api/lead-core.php'; require 'dist/api/lead-smtp.php';
+ $m=['id'=>bin2hex(random_bytes(16)),'subject'=>'[На проверку] ЖК','body'=>'Синтетическая проверка','replyTo'=>''];
+ echo \DomLead\smtpTransport($m,\DomLead\config(),controlOnly:true,reportState:true);`],
+   {cwd:root,env:{...process.env,LEAD_CONFIG:cfgPath,LEAD_SMTP_TEST:'1'},encoding:'utf8'});
+ assert.equal(ownerTest.stdout,'accepted');
+ const [owner]=mails();
+ assert.ok(mails().length===1 && owner.recipients.length===1 && owner.recipients[0].trim()==='<'+base.MAIL_BCC+'>');
+ assert.ok(owner.headers.includes(base.MAIL_BCC) && !owner.headers.includes(base.MAIL_TO) && !/^(?:Cc|Bcc|Reply-To):/im.test(owner.headers));
+ console.log('PASS private SMTP envelope and headers');
  reset();config({FORM_ENABLED:false});assert.deepEqual(await status(),{enabled:false,ready:true,consentVersion:'2026-10-31'});
  assert.equal((await post()).status,503);assert.equal(audit().length,0,'Disabled readiness must not connect to SMTP');config();
  for(const invalidState of ['', '{broken', '{"items":false,"rates":{}}']){

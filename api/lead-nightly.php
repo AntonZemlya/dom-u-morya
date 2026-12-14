@@ -77,8 +77,9 @@ try {
             }
             if (\SiteLeads\hasTable($db, 'dom_consent_receipts')) {
                 $confirmed = "EXISTS (SELECT 1 FROM lead_outbox o WHERE o.id=dom_consent_receipts.id AND o.finished IS NOT NULL
-                    AND (SELECT COUNT(DISTINCT channel) FROM lead_deliveries d WHERE d.id=o.id
-                        AND channel IN ('mail','telegram'))=2
+                    AND (SELECT COUNT(DISTINCT channel)=2 AND MIN(channel IN ('mail','telegram'))
+                        OR COUNT(*)=1 AND MIN(part=0 AND channel IN ('private_review_verified','private_review_unverified'))
+                        FROM lead_deliveries d WHERE d.id=o.id)
                     AND NOT EXISTS (SELECT 1 FROM lead_deliveries d WHERE d.id=o.id AND d.state<>'SENT'))";
                 if ($apply) {
                     // This queue was introduced with the current form edition.

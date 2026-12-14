@@ -76,6 +76,19 @@ async function scenario(browser, mode) {
     await page.locator(selectors.name).fill(name);
     await page.locator(selectors.phone).fill(site === 'yu' ? '+70000000000' : '0000000000');
     await page.locator(selectors.consent).check();
+    const success = page.locator(selectors.pending);
+    if (site !== 'house') {
+      // Заголовок уже есть в скрытой панели до отправки.
+      assert.equal(await success.isVisible(), false);
+      console.log(site, mode, 'до POST: текст успеха в скрытой панели', (await success.textContent()) === 'Заявка принята');
+    }
+    const responses = [];
+    page.on('response', response => {
+      const url = new URL(response.url());
+      if (url.origin === origin && response.request().method() === 'POST' && /\/api\/leads?\.php$/.test(url.pathname)) {
+        responses.push(response);
+      }
+    });
     await page.locator(selectors.send).click();
     if (mode === 'normal') {
       await page.getByRole('button', {name:'Закрыть проверку'}).click();
@@ -95,13 +108,16 @@ async function scenario(browser, mode) {
       await page.waitForFunction(selector => /Не удалось подтвердить|Подтверждение приёма не получено|Нет подтверждения от сервера/.test(document.querySelector(selector)?.textContent), selectors.error);
       assert.equal(await page.locator(selectors.name).inputValue(), name);
       assert.equal(await page.locator(selectors.consent).isChecked(), true);
-      const replay = page.waitForResponse(response => /\/api\/leads?\.php$/.test(new URL(response.url()).pathname));
       await page.locator(selectors.send).click();
-      const receipt = await (await replay).json();
-      assert.equal(receipt.id, committed.id);
-      assert.equal(receipt.duplicate, true);
     }
+    await success.waitFor({state:'visible', timeout:12500});
     await page.waitForFunction(selector => /^Заявка принята$/.test(document.querySelector(selector)?.textContent), selectors.pending, {timeout: 12500});
+    assert.equal(responses.length, 1);
+    assert.ok(responses[0].ok());
+    const receipt = await responses[0].json();
+    assert.ok(receipt.id && receipt.delivery === 'pending');
+    assert.equal(receipt.duplicate, mode === 'loss');
+    if (mode === 'loss') assert.equal(receipt.id, committed.id);
     assert.equal(body.length, mode === 'loss' ? 2 : 1);
     assert.equal(body[0].data.captchaFallback, mode === 'normal' ? undefined : mode === 'settings' ? 'settings' : 'widget');
     assert.equal(Boolean(body[0].data.captchaToken), mode === 'normal');

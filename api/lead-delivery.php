@@ -121,12 +121,12 @@ function post(string $url, array $fields): array
 
 function captcha(array $cfg, mixed $token, string $host, ?callable $http = null, mixed $peer = null): string
 {
+    if (!is_string($token) || $token === '' || strlen($token) > 4096) {
+        return 'captcha_required';
+    }
     $secret = $cfg['server_key'] ?? '';
     if (!is_string($secret) || !preg_match('/\Aysc2_[a-zA-Z0-9_-]+\z/', $secret)) {
         return 'captcha_unavailable';
-    }
-    if (!is_string($token) || $token === '' || strlen($token) > 4096) {
-        return 'captcha_required';
     }
     if ($http === null && PHP_SAPI === 'cli-server' && ($_SERVER['REMOTE_ADDR'] ?? '') === '127.0.0.1'
         && defined('SITE_LEADS_TEST_CAPTCHA') && is_callable(SITE_LEADS_TEST_CAPTCHA)) {
@@ -428,6 +428,10 @@ function drain(PDO $db, string $dir, string $channel, callable $send, callable $
             }
             try {
                 $payload = json_decode($job['payload'], true, 12, JSON_THROW_ON_ERROR);
+                if (isset($payload['owner']) && (($payload['channel'] ?? null) !== $channel
+                    || ($payload['owner']['id'] ?? null) !== $job['id'] || isset($payload['mail']) || isset($payload['telegram']))) {
+                    throw new \RuntimeException('route_mismatch');
+                }
                 $result = $send($payload, (int)$job['part']);
             } catch (\Throwable) {
                 $result = ['UNCERTAIN', 'unconfirmed'];
@@ -472,12 +476,15 @@ function retentionExclusion(PDO $db, string $kind, string $column, int $now): st
              AND h.record_id=$column AND h.until_at>$now)" : '';
 }
 
+// У старых и обычных заявок обязательны оба канала. У приватных ровно одно письмо.
+const DELIVERY_COMPLETE = "(SELECT COUNT(DISTINCT channel) = 2 AND MIN(channel IN ('mail','telegram'))
+        OR COUNT(*) = 1 AND MIN(part=0 AND channel IN ('private_review_verified','private_review_unverified'))
+        FROM lead_deliveries WHERE id=lead_outbox.id)
+    AND NOT EXISTS (SELECT 1 FROM lead_deliveries WHERE id=lead_outbox.id AND state<>'SENT')";
+
 function finish(PDO $db, string $id): void
 {
-    sql($db, "UPDATE lead_outbox SET finished=? WHERE id=? AND finished IS NULL
-        AND EXISTS (SELECT 1 FROM lead_deliveries WHERE id=? AND channel='mail')
-        AND EXISTS (SELECT 1 FROM lead_deliveries WHERE id=? AND channel='telegram')
-        AND NOT EXISTS (SELECT 1 FROM lead_deliveries WHERE id=? AND state <> 'SENT')", [time(), $id, $id, $id, $id]);
+    sql($db, 'UPDATE lead_outbox SET finished=? WHERE id=? AND finished IS NULL AND '.DELIVERY_COMPLETE, [time(), $id]);
 }
 
 function maintenance(PDO $db, int $now, mixed $days, bool $apply = true): array
@@ -487,10 +494,7 @@ function maintenance(PDO $db, int $now, mixed $days, bool $apply = true): array
             : (int)sql($db, 'SELECT COUNT(*) FROM lead_replays WHERE expires<=?', [$now])->fetchColumn();
         $result = ['lead_replays' => $replays];
         if (!is_int($days) || $days < 1 || $days > 365) return $result;
-        $condition = "payload<>'' AND finished<=?
-            AND EXISTS (SELECT 1 FROM lead_deliveries WHERE id=lead_outbox.id AND channel='mail' AND state='SENT')
-            AND EXISTS (SELECT 1 FROM lead_deliveries WHERE id=lead_outbox.id AND channel='telegram' AND state='SENT')
-            AND NOT EXISTS (SELECT 1 FROM lead_deliveries WHERE id=lead_outbox.id AND state<>'SENT')"
+        $condition = "payload<>'' AND finished<=? AND ".DELIVERY_COMPLETE
             .retentionExclusion($db, 'lead_payload', 'lead_outbox.id', $now);
         $args = [$now - $days * 86400];
         $result['delivered_payloads'] = $apply ? sql($db, "UPDATE lead_outbox SET payload='' WHERE $condition", $args)->rowCount()

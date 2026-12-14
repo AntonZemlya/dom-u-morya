@@ -43,12 +43,12 @@ function config(): array {
 function enabled(array $config): bool {
     return ($config['FORM_ENABLED'] ?? false) === true
         && ($config['SMTP_TRANSPORT_VERIFIED'] ?? false) === true
-        && ($config['CONTROL_MAILBOX_VERIFIED'] ?? '') === MAIL_BCC
+        && (($config['protection']['active'] ?? false) === true || (($config['CONTROL_MAILBOX_VERIFIED'] ?? '') === MAIL_BCC
+            && ($config['MAIL_BCC'] ?? '') === MAIL_BCC))
         && ($config['OWNER_CONFIRMED_TO'] ?? '') === MAIL_TO
         && ($config['ACCEPT_UNTESTED_MAIN'] ?? false) === true
         && ($config['LEGAL_APPROVED'] ?? '') === CONSENT_VERSION
         && ($config['MAIL_TO'] ?? '') === MAIL_TO
-        && ($config['MAIL_BCC'] ?? '') === MAIL_BCC
         && ($config['LEGAL_MAIL_TO'] ?? '') === MAIL_TO
         && ($config['LEGAL_MAIL_BCC'] ?? '') === MAIL_BCC;
 }
@@ -300,6 +300,10 @@ function serve(bool $statusOnly = false): never {
         require_once __DIR__.'/lead-smtp.php';
         $cfg = config();
         $cfg['protection'] = protection();
+        // При утрате настроек в production запрещён переход к старой прямой отправке.
+        if (!localTest() && ($cfg['protection']['active'] ?? false) !== true) {
+            $cfg['protection'] = ['active'=>true];
+        }
         if ($statusOnly) {
             if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'GET') reject(405, 'method_not_allowed');
             $ready = stateReady($cfg) && (($cfg['protection']['active'] ?? false) === true || smtpReady($cfg));
@@ -415,7 +419,7 @@ function protectedAccept(array $server, string $raw, string $key, array $cfg, in
         importLegacy($db, $dir, $now);
         \SiteLeads\sql($db, 'DELETE FROM dom_attempts WHERE expires<=?', [$now]);
         \SiteLeads\sql($db, 'DELETE FROM dom_rates WHERE expires<=?', [$now]);
-        $fingerprint = $hash('body:'.$cfg['MAIL_TO'].':'.$cfg['MAIL_BCC'].':'.json_encode($lead, JSON_THROW_ON_ERROR));
+        $fingerprint = $hash('body:'.$cfg['MAIL_TO'].':'.MAIL_BCC.':'.json_encode($lead, JSON_THROW_ON_ERROR));
         $existing = \SiteLeads\sql($db, 'SELECT * FROM dom_attempts WHERE request_key=?', [$keyHash])->fetch(\PDO::FETCH_ASSOC);
         if ($existing && !hash_equals($existing['fingerprint'], $fingerprint)) reject(409, 'idempotency_conflict');
         $existing = $existing ?: \SiteLeads\sql($db, 'SELECT * FROM dom_attempts WHERE fingerprint=? AND created>?
@@ -440,7 +444,9 @@ function protectedAccept(array $server, string $raw, string $key, array $cfg, in
         \SiteLeads\sql($db, "INSERT INTO dom_attempts VALUES (?,?,?,?,?,'accepted')",
             [$keyHash,$fingerprint,$id,$now,$now+86400]);
         recordConsent($db, $id, $now, 'queued');
-        \SiteLeads\enqueue($db, message($lead, $id, $now), 'ЖК «Дом у моря»', $now);
+        require_once __DIR__.'/lead-risk.php';
+        \SiteLeads\routeLead($db, $dir, $code, $server['REMOTE_ADDR'] ?? null,
+            $lead, message($lead, $id, $now), 'ЖК «Дом у моря»', $now);
         \SiteLeads\remember($db, $keyHash, $proof, $id, $now+86400);
         return \SiteLeads\receipt($db, $id);
     });

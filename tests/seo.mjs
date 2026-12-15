@@ -11,11 +11,12 @@ for(const value of ['http://anyara.ru','https://localhost','https://127.0.0.1','
 const origin='https://example.test',tmp=fs.mkdtempSync(path.join(os.tmpdir(),'seo-fixture-'));
 try{
  const files=indexingFiles(origin);for(const [name,text] of Object.entries(files))fs.writeFileSync(path.join(tmp,name),text);
- execFileSync('python3',['-c',`import xml.etree.ElementTree as E,sys; r=E.parse(sys.argv[1]).getroot(); assert len(r)==3; assert len({x[0].text for x in r})==3`,path.join(tmp,'sitemap.xml')]);
+ execFileSync('python3',['-c',`import xml.etree.ElementTree as E,sys; r=E.parse(sys.argv[1]).getroot(); assert [x[0].text for x in r]==["https://example.test/"]`,path.join(tmp,'sitemap.xml')]);
  assert.ok(files['robots.txt'].includes(origin+'/sitemap.xml'));assert.deepEqual(Object.keys(indexingFiles('')),['robots.txt']);
  const titles=[],descriptions=[];
  for(const file of SEO_PAGES){const source=fs.readFileSync(new URL('../'+file,import.meta.url),'utf8');titles.push(source.match(/<title>(.*?)<\/title>/s)[1]);descriptions.push(source.match(/<meta name="description" content="(.*?)"/)[1]);
- const built=seoHTML(source,file,origin);assert.ok(built.includes(`href="${pageURL(origin,file)}"`));assert.equal((built.match(/rel="canonical"/g)||[]).length,1);assert.doesNotMatch(seoHTML(source,file,''),/rel="canonical"|property="og:url"|property="og:image"/);
+ const built=seoHTML(source,file,origin);
+ assert.equal(built.includes('<meta name="robots" content="noindex,follow">'),file!=='index.html');assert.ok(built.includes(`href="${pageURL(origin,file)}"`));assert.equal((built.match(/rel="canonical"/g)||[]).length,1);assert.doesNotMatch(seoHTML(source,file,''),/rel="canonical"|property="og:url"|property="og:image"/);
  const ld=JSON.parse(built.match(/<script type="application\/ld\+json">(.*?)<\/script>/s)[1]);assert.equal(ld['@graph'].length,file==='index.html'?34:5);assert.equal(ld['@graph'][0].taxID,'366210396814');assert.equal(ld['@graph'][4].about['@id'],origin+'/#complex');assert.doesNotMatch(JSON.stringify(ld),/AggregateRating|Review|RealEstateAgent|Product/);assert.ok(built.includes('content="image/jpeg"'));}
  assert.equal(new Set(titles).size,3);assert.equal(new Set(descriptions).size,3);
  console.log('PASS SEO: HTTPS validation/fail-closed, three self canonicals, robots and parsed XML sitemap; local build has no invented origin');

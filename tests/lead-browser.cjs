@@ -43,6 +43,16 @@ async function fill(p){await p.locator('#name-input').fill('Синтетичес
  await legacy.goto(base+'/?form-qa');await stable(legacy);await legacy.locator('#cookie-decline').click();
  await legacy.locator('#plans-grid [data-action="ask-plan"]').first().click();
  await fill(legacy);
+ await legacy.waitForFunction(()=>document.getElementById('form-availability').hidden===false);
+ assert.equal(await legacy.locator('#submit-btn').isDisabled(),true);
+ assert.equal(mails().length,0);
+ // Isolate the older catalog payload check from the independent consent version check.
+ await legacy.unrouteAll();
+ const currentConsent=oldScript.toString().replaceAll('2026-10-31','2026-12-16');
+ await legacy.route(url=>url.pathname==='/script.js', route=>route.fulfill({contentType:'text/javascript',body:currentConsent}));
+ await legacy.goto(base+'/?form-qa');await stable(legacy);
+ await legacy.locator('#plans-grid [data-action="ask-plan"]').first().click();
+ await fill(legacy);
  await legacy.waitForFunction(()=>!document.getElementById('submit-btn').disabled);
  const [oldResponse] = await Promise.all([
   legacy.waitForResponse(r=>new URL(r.url()).pathname==='/api/lead.php'&&r.request().method()==='POST'),

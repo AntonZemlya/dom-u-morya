@@ -38,6 +38,7 @@ try {
     error(409,fn()=>request(['name'=>'Другое имя']));
     error(422,fn()=>request(['consent'=>false])); error(422,fn()=>request(['consent'=>'true']));
     error(422,fn()=>request(['consentVersion'=>'2026-10-27']));
+    error(422,fn()=>request(['consentVersion'=>'2026-10-31']));
     error(400,fn()=>handle($server,'{broken',$cfg,$fake,$now));
     error(400,fn()=>handle($server,'[]',$cfg,$fake,$now));
     error(422,fn()=>request(['phone'=>'+7123'])); error(422,fn()=>request(['phone'=>123]));

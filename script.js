@@ -349,7 +349,7 @@ function wirePlansEvents(){
   document.getElementById('plan-tabs').addEventListener('click',e=>{const tab=e.target.closest('[data-tab]');if(!tab)return;state.filter=tab.dataset.tab;state.layout='';state.limit=6;renderTabs();renderPlansGrid();});
   document.getElementById('plans-grid').addEventListener('click',e=>{
     const variant=e.target.closest('[data-plan-view]');
-    if(variant){e.preventDefault();const id=variant.dataset.id;state.planViews[id]=variant.dataset.planView;const card=variant.closest('[data-lot-id]'),plan=PLANS.find(p=>p.id===id),asset=plan.plans.find(p=>p.type===variant.dataset.planView);card.querySelector('img').src=ContentModel.previewPath(asset);card.querySelector('img').alt=plan.title+' — '+planViewLabel(plan);card.querySelector('.plan-thumb').href=asset.local_path;card.querySelectorAll('[data-plan-view]').forEach(b=>b.setAttribute('aria-pressed',String(b===variant)));return;}
+    if(variant){e.preventDefault();const id=variant.dataset.id;state.planViews[id]=variant.dataset.planView;const card=variant.closest('[data-lot-id]'),plan=PLANS.find(p=>p.id===id),asset=plan.plans.find(p=>p.type===variant.dataset.planView);card.querySelector('img').src=ContentModel.previewPath(asset);card.querySelector('img').alt=ContentModel.planAlt(plan,asset.type);card.querySelector('.plan-thumb').href=asset.local_path;card.querySelectorAll('[data-plan-view]').forEach(b=>b.setAttribute('aria-pressed',String(b===variant)));return;}
     const el=e.target.closest('[data-action]');if(!el)return;const plan=PLANS.find(p=>p.id===el.dataset.id);if(!plan)return;e.preventDefault();
     if(el.dataset.action==='open-plan-image')openLightbox('plan',plan.plans.findIndex(a=>a.type===(state.planViews[plan.id]||plan.plans[0].type)),plan.id);
     else if(el.dataset.action==='ask-plan')askPlan(plan);else if(el.dataset.action==='calc-here')calcHere(plan);
@@ -384,7 +384,7 @@ const lb={mode:null,index:null,opener:null,lotId:null,month:null,zoom:1,x:0,y:0,
 function lightboxItems(){
   if(lb.mode==='plan'){
     const p=PLANS.find(p=>p.id===lb.lotId);
-    return p.plans.map(a=>({src:a.local_path,preview:ContentModel.previewPath(a),title:p.title+' · '+ContentModel.views[a.type],type:a.type,caption:p.meta+' · '+rub(p.price)+' · мебель приобретается отдельно'}));
+    return p.plans.map(a=>({src:a.local_path,preview:ContentModel.previewPath(a),alt:ContentModel.planAlt(p,a.type),title:p.title+' · '+ContentModel.views[a.type],type:a.type,caption:p.meta+' · '+rub(p.price)+' · мебель приобретается отдельно'}));
   }
   const items=lb.mode==='gallery'?GALLERY:SITE_DATA.media.construction.find(m=>m.month===lb.month).images;
   return items.map(m=>({...m,preview:m.src,src:m.variants.at(-1).src,caption:lb.mode==='gallery'?'Визуализация застройщика':'Фото строительства'}));
@@ -435,7 +435,7 @@ function applyZoom(){
 function setLightboxSlide(slide,index,active){
   const item=lb.items[(index+lightboxCount())%lightboxCount()],img=slide.querySelector('img');
   if(active){img.id='lightbox-asset';slide.removeAttribute('aria-hidden');}else{img.removeAttribute('id');slide.setAttribute('aria-hidden','true');}
-  img.style.transform='';img.alt=active?item.title:'';
+  img.style.transform='';img.alt=active?(item.alt||item.title):'';
   // The already loaded thumbnail remains visible while the prepared large variant decodes.
   slide.style.backgroundImage=`url("${item.preview}")`;
   if(item.srcset){img.srcset=item.srcset;img.sizes=Math.min(innerWidth,1100)+'px';}else{img.removeAttribute('srcset');img.removeAttribute('sizes');}
@@ -448,7 +448,7 @@ function renderLightbox(preserveSlides=false){
   track.querySelectorAll('[id]').forEach(img=>img.removeAttribute('id'));
   [...track.children].forEach((slide,i)=>{
     if(!preserveSlides||i!==1)setLightboxSlide(slide,lb.index+i-1,i===1);
-    else {const img=slide.querySelector('img');img.id='lightbox-asset';img.alt=item.title;img.style.transform='';slide.removeAttribute('aria-hidden');}
+    else {const img=slide.querySelector('img');img.id='lightbox-asset';img.alt=item.alt||item.title;img.style.transform='';slide.removeAttribute('aria-hidden');}
   });
   lightboxTrack();
   document.getElementById('lightbox-title-text').textContent=item.title;document.getElementById('lightbox-position').textContent=(lb.index+1)+' из '+items.length;
@@ -462,7 +462,7 @@ function renderLightbox(preserveSlides=false){
     [...variants.children].forEach((b,i)=>b.setAttribute('aria-pressed',String(i===lb.index)));
     state.planViews[lb.lotId]=item.type;
     const card=document.querySelector(`[data-lot-id="${lb.lotId}"]`);
-    if(card){card.querySelector('img').src=item.preview;card.querySelector('img').alt=item.title;card.querySelector('.plan-thumb').href=item.src;card.querySelectorAll('[data-plan-view]').forEach(v=>v.setAttribute('aria-pressed',String(v.dataset.planView===item.type)));}
+    if(card){card.querySelector('img').src=item.preview;card.querySelector('img').alt=item.alt;card.querySelector('.plan-thumb').href=item.src;card.querySelectorAll('[data-plan-view]').forEach(v=>v.setAttribute('aria-pressed',String(v.dataset.planView===item.type)));}
   }else variants.replaceChildren();
   lb.zoom=1;lb.x=lb.y=0;applyZoom();
 }
@@ -639,7 +639,7 @@ function renderCalculator(){
 
   const selectedPlan = s.selectedPlanId ? PLANS.find(p => p.id === s.selectedPlanId) : null;
   document.getElementById('calc-thumb').classList.toggle('has-plan', !!selectedPlan);
-  document.getElementById('calc-thumb').innerHTML=selectedPlan?`<img src="${ContentModel.previewPath(selectedPlan.plans.find(p=>p.type===s.selectedPlanView))}" alt="${ContentModel.esc(selectedPlan.title)}" width="120" height="100">`:'';
+  document.getElementById('calc-thumb').innerHTML=selectedPlan?`<img src="${ContentModel.previewPath(selectedPlan.plans.find(p=>p.type===s.selectedPlanView))}" alt="${ContentModel.esc(ContentModel.planAlt(selectedPlan,s.selectedPlanView))}" width="120" height="100">`:'';
   document.getElementById('calc-plan-kicker').textContent = selectedPlan ? 'Расчёт для объекта' : 'Произвольный расчёт';
   document.getElementById('calc-plan-title').textContent = selectedPlan ? selectedPlan.title : 'Планировка не выбрана';
   const metaEl = document.getElementById('calc-plan-meta');

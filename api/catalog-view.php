@@ -81,10 +81,31 @@ function priceDate(array $active): string {
     return 'Цены и наличие проверены по данным застройщика '.$date->format('d.m.Y').' в '.$date->format('H:i').' МСК';
 }
 
+// RPM may supply cached markup generated before the current site release.
+function describePlans(string $markup, array $lots): string {
+    $byId = array_column($lots, null, 'id');
+    return preg_replace_callback(
+        '~(<a class="plan-thumb"[^>]* data-id="([^"]+)"[^>]*>\s*<img [^>]* alt=")[^"]*"~u',
+        static function (array $match) use ($byId): string {
+            $lot = $byId[$match[2]] ?? null;
+            if (!isset($lot['bedrooms'], $lot['area_m2'], $lot['number'])) return $match[0];
+            $type = match ((int)$lot['bedrooms']) {
+                0 => 'студия',
+                1 => 'квартира с 1 спальней',
+                default => 'квартира с '.$lot['bedrooms'].' спальнями',
+            };
+            $area = str_replace('.', ',', (string)$lot['area_m2']);
+            $alt = "Планировка с мебелью — $type № ".$lot['number'].", $area м², ЖК «Дом у моря», Мариуполь";
+            return $match[1].htmlspecialchars($alt, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8').'"';
+        }, $markup
+    ) ?? $markup;
+}
+
 function render(string $html, array $active): string {
     $snapshot = $active['snapshot'];
     $trusted = $active['status'] !== 'unconfirmed';
     $markup = $trusted ? $snapshot['catalog_html'] : $snapshot['unconfirmed_html'];
+    $markup = describePlans($markup, $snapshot['browser']);
     if (!str_contains($markup, 'id="catalog-checked-at"')) {
         // Snapshots generated before the date field used the same furniture footnote.
         $markup = substitute($markup, '~(<p class="catalog-footnote">.*?)</p>~s',

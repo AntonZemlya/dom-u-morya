@@ -46,7 +46,7 @@ export function seoHTML(html,file,origin) {
 }
 export function indexingFiles(origin) {
   const result={'robots.txt':'User-agent: *\nAllow: /\n'+(origin?`Sitemap: ${origin}/sitemap.xml\n`:'')};
-  if(origin)result['sitemap.xml']='<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'+SEO_PAGES.map(file=>`  <url><loc>${escape(pageURL(origin,file))}</loc></url>`).join('\n')+'\n</urlset>\n';
+  if(origin)result['sitemap.xml']='<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'+SEO_PAGES.filter(file=>file==='index.html').map(file=>`  <url><loc>${escape(pageURL(origin,file))}</loc></url>`).join('\n')+'\n</urlset>\n';
   return result;
 }
 export async function generateSEO(directory,origin) {

@@ -80,7 +80,7 @@ async function freePort(){return new Promise(r=>{const s=net.createServer();s.li
    const f=await fixture({width}),{p}=f;await p.goto(origin+'/?utm_campaign=dom_u_morya&utm_source=estatepartner#plans');
    await p.locator('#cookie-decline').waitFor();await p.screenshot({path:path.join(output,'banner-'+width+'.png')});assert.equal(f.requests.length,0);assert.equal(f.operations.length,0);
    await p.locator('#cookie-decline').click();assert.equal(f.operations.length,0);assert.equal(f.requests.length,0);
-   await p.locator('[data-privacy-settings]').first().click();await p.locator('#privacy-analytics').check();await p.screenshot({path:path.join(output,'settings-'+width+'.png')});await p.locator('[data-privacy-save]').click();
+   await p.locator('[data-privacy-settings]').first().click();await p.screenshot({path:path.join(output,'settings-'+width+'.png')});await p.locator('[data-privacy-save]').click();
    await p.waitForFunction(()=>window.__calls.some(a=>a[1]==='hit')).catch(async e=>{console.error({width,operations:f.operations,status:f.controls.apiStatus,requests:f.requests.map(r=>r.kind),errors:f.errors,ui:await p.locator('[data-privacy-status]').textContent()});throw e;});
    assert.deepEqual(f.operations,['allow']);assert.equal((await p.evaluate(()=>window.__calls.filter(a=>a[1]==='init').length)),1);
    assert.equal((await p.evaluate(()=>window.__calls.filter(a=>a[1]==='hit').length)),1);
@@ -106,12 +106,12 @@ async function freePort(){return new Promise(r=>{const s=net.createServer();s.li
    assert.equal((await p.evaluate(()=>JSON.parse(localStorage.getItem('domUMorya_analyticsConsent_v1')).time)),original.time);
    await p.locator('.footer-legal a[href="privacy.html"]').first().evaluate(a=>a.removeAttribute('target'));await p.locator('.footer-legal a[href="privacy.html"]').first().click();await p.waitForFunction(()=>window.__calls.some(a=>a[1]==='hit'));
    const second=await f.context.newPage();await second.goto(origin+'/consent-analytics.html');await second.waitForFunction(()=>window.__calls.some(a=>a[1]==='hit'));
-   await p.locator('[data-privacy-settings]').first().click();f.controls.failWithdraw=true;await p.locator('[data-privacy-withdraw]').click();
+   await p.locator('[data-privacy-settings]').first().click();f.controls.failWithdraw=true;await p.locator('[data-privacy-deny]').click();
    await second.waitForFunction(()=>window.disableYaCounter123456789===true);assert.equal(await p.evaluate(()=>JSON.parse(localStorage.getItem('domUMorya_analyticsConsent_v1')).choice),'withdrawn');
-   await p.locator('[data-privacy-settings]').first().click();assert.equal(await p.locator('#privacy-analytics').isEnabled(),false);assert.equal(await p.locator('[data-privacy-save]').isEnabled(),false);await p.keyboard.press('Escape');
+   await p.locator('[data-privacy-settings]').first().click();assert.equal(await p.locator('[data-privacy-save]').isEnabled(),false);await p.keyboard.press('Escape');
    f.controls.failWithdraw=false;await p.evaluate(()=>dispatchEvent(new Event('online')));await p.waitForFunction(()=>!JSON.parse(localStorage.getItem('domUMorya_analyticsConsent_v1')).token);
    assert.ok(!JSON.stringify(await p.evaluate(()=>window.__calls)).includes('PRIVATE_NAME_SENTINEL'));
-   await p.locator('[data-privacy-settings]').first().click();assert.equal(await p.locator('#privacy-analytics').isEnabled(),true);assert.equal(await p.locator('[data-privacy-save]').isEnabled(),true);await p.keyboard.press('Escape');assert.equal(await p.locator('#privacy-settings').isVisible(),false);
+   await p.locator('[data-privacy-settings]').first().click();assert.equal(await p.locator('[data-privacy-save]').isEnabled(),true);await p.keyboard.press('Escape');assert.equal(await p.locator('#privacy-settings').isVisible(),false);
    assert.equal(await p.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
    await p.screenshot({path:path.join(output,'privacy-'+width+'.png')});console.log('PASS analytics viewport '+width);assert.deepEqual(f.errors,[]);
    summaries.push({scenario:'allow/deny/reload/legal/cross-tab/withdraw/retry/goals',width,status:'PASS'});await f.context.close();
@@ -121,17 +121,17 @@ async function freePort(){return new Promise(r=>{const s=net.createServer();s.li
   for(const route of ['/','/privacy.html','/consent-personal-data.html','/consent-analytics.html']){
    await p.goto(preview+route);if(await p.locator('#cookie-banner').isVisible())await p.locator('#cookie-decline').click();await p.locator('[data-privacy-settings]').first().click();
    assert.equal(await p.locator('footer .footer-legal a').count(),1);assert.equal(await p.locator('footer [data-privacy-settings]').count(),1);
-   assert.equal(await p.locator('#privacy-settings a').count(),1);assert.equal(await p.locator('#privacy-settings a[href="/consent-personal-data.html"]').count(),0);assert.equal(await p.locator('.privacy-documents a[href="/consent-analytics.html"]').count(),1);
-   await p.locator('#privacy-analytics').check();await p.locator('[data-privacy-save]').click();await p.reload();
-   await p.locator('[data-privacy-settings]').first().click();assert.equal(await p.locator('#privacy-analytics').isChecked(),true);
-   await p.locator('[data-privacy-withdraw]').click();await p.locator('[data-privacy-settings]').first().click();
-   assert.equal(await p.locator('#privacy-analytics').isEnabled(),true);assert.equal(await p.locator('[data-privacy-save]').isEnabled(),true);
-   await p.locator('#privacy-analytics').check();await p.locator('[data-privacy-save]').click();assert.equal(await p.locator('#privacy-settings').isVisible(),false);
-   await p.reload();await p.locator('[data-privacy-settings]').first().click();assert.equal(await p.locator('#privacy-analytics').isChecked(),true);await p.keyboard.press('Escape');
+   assert.equal(await p.locator('#privacy-settings a').count(),1);assert.equal(await p.locator('#privacy-settings a[href="/consent-personal-data.html"]').count(),0);assert.equal(await p.locator('#privacy-settings a[href="/consent-analytics.html"]').count(),1);
+   await p.locator('[data-privacy-save]').click();await p.reload();
+   await p.locator('[data-privacy-settings]').first().click();assert.equal(await p.locator('[data-privacy-save]').getAttribute('aria-pressed'),'true');
+   await p.locator('[data-privacy-deny]').click();await p.locator('[data-privacy-settings]').first().click();
+   assert.equal(await p.locator('[data-privacy-save]').isEnabled(),true);
+   await p.locator('[data-privacy-save]').click();assert.equal(await p.locator('#privacy-settings').isVisible(),false);
+   await p.reload();await p.locator('[data-privacy-settings]').first().click();assert.equal(await p.locator('[data-privacy-save]').getAttribute('aria-pressed'),'true');await p.keyboard.press('Escape');
   }
   // The already-stuck record from the previous candidate recovers on reload too.
   await p.evaluate(()=>{const k='domUMorya_analyticsConsent_v1',r=JSON.parse(localStorage.getItem(k));r.choice='withdrawn';r.operation='withdraw';delete r.receiptRequested;localStorage.setItem(k,JSON.stringify(r));});
-  await p.reload();await p.locator('[data-privacy-settings]').first().click();await p.locator('#privacy-analytics').check();await p.locator('[data-privacy-save]').click();
+  await p.reload();await p.locator('[data-privacy-settings]').first().click();await p.locator('[data-privacy-save]').click();
   assert.equal(await p.locator('#privacy-settings').isVisible(),false);assert.equal(off.requests.length,0);assert.equal(off.operations.length,0);assert.deepEqual(off.errors,[]);
   summaries.push({scenario:'preview OFF allow/withdraw/re-grant/reload + legacy pending recovery on all four documents',status:'PASS',serverRequests:0});console.log('PASS preview OFF re-grant and document links');await off.context.close();
   for(const target of [origin+'/?phone=70000000000',origin+'/?utm_campaign=private_name',origin+'/#PRIVATE_TOKEN']){
@@ -157,7 +157,7 @@ async function freePort(){return new Promise(r=>{const s=net.createServer();s.li
      assert.ok(f.operations.length>1&&f.operations.slice(1).every(action=>action==='validate'));
      assert.equal(f.requests.length,0);
      await settings.click();
-     assert.equal(await p.locator('#privacy-analytics').isChecked(),true);
+     assert.equal(await p.locator('[data-privacy-save]').getAttribute('aria-pressed'),'true');
      await p.locator('[data-privacy-save]').click();
      await p.waitForFunction(()=>window.__calls.some(a=>a[1]==='hit'));
      assert.deepEqual(f.operations.filter(action=>action==='allow'),['allow','allow']);
@@ -178,7 +178,7 @@ async function freePort(){return new Promise(r=>{const s=net.createServer();s.li
     assert.equal(confirmed.operation,'validate');
     assert.equal(confirmed.time,(original||f.controls.receipts[0]).receivedAt);
     assert.equal(confirmed.expiry,(original||f.controls.receipts[0]).expiresAt);
-    await settings.click();await p.locator('[data-privacy-withdraw]').click();
+    await settings.click();await p.locator('[data-privacy-deny]').click();
     await p.waitForFunction(()=>!JSON.parse(localStorage.getItem('domUMorya_analyticsConsent_v1')).token);
     assert.equal(await status.textContent(),'Аналитика отключена.');
     await p.reload();assert.equal(await p.evaluate(()=>window.__calls.length),0);
@@ -207,7 +207,7 @@ async function freePort(){return new Promise(r=>{const s=net.createServer();s.li
    console.log('PASS banner approval waits for the server receipt before loading analytics');
   }finally{approval.resolve();await direct.context.close();}
   const race=await fixture({race:'tag'});await race.p.goto(origin+'/');await race.p.locator('#cookie-accept').click();await race.tagReady;
-  await race.p.locator('[data-privacy-settings]').first().click();await race.p.locator('[data-privacy-withdraw]').click();race.release();await race.p.waitForTimeout(100);assert.equal(await race.p.evaluate(()=>window.__calls.length),0);await race.context.close();
+  await race.p.locator('[data-privacy-settings]').first().click();await race.p.locator('[data-privacy-deny]').click();race.release();await race.p.waitForTimeout(100);assert.equal(await race.p.evaluate(()=>window.__calls.length),0);await race.context.close();
   for(const noJS of [false,true]){const f=await fixture({enabled:false,noJS});await f.p.goto(origin+'/');if(!noJS)await f.p.locator('#cookie-accept').click();await f.p.waitForTimeout(50);assert.equal(f.requests.length,0);assert.equal(f.operations.length,0);await f.context.close();}
   if(vendor){
    for(const [target,referrer] of [[origin+'/?utm_source=estatepartner&utm_campaign=dom_u_morya&yclid=1234567890123456789#plans','https://chatgpt.com/'],[origin+'/?token=PRIVATE_TOKEN',''],[origin+'/','https://chatgpt.com/c/PRIVATE_TOKEN']]){

@@ -82,10 +82,10 @@ try {
                         FROM lead_deliveries d WHERE d.id=o.id)
                     AND NOT EXISTS (SELECT 1 FROM lead_deliveries d WHERE d.id=o.id AND d.state<>'SENT'))";
                 if ($apply) {
-                    // This queue was introduced with the current form edition.
+                    // Only the original edition predates transactional consent receipts.
                     \SiteLeads\sql($db, "INSERT OR IGNORE INTO dom_consent_receipts
                         SELECT id,created,?,?,'respond_to_enquiry','checkbox_and_submit','queued'
-                        FROM lead_outbox WHERE created>0", [\DomLead\CONSENT_VERSION, \DomLead\CONSENT_SHA256]);
+                        FROM lead_outbox WHERE created>0", [\DomLead\PREVIOUS_CONSENT_VERSION, \DomLead\PREVIOUS_CONSENT_SHA256]);
                     \SiteLeads\sql($db, "UPDATE dom_consent_receipts SET delivery='delivered' WHERE delivery='queued' AND $confirmed");
                 }
                 $where = "(delivery IN ('mail_delivered','delivered') OR (delivery='queued' AND $confirmed))

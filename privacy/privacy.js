@@ -15,7 +15,7 @@ const analyticsCopy=(titleId,settingsMode=false)=>`
  <img class="privacy-banner-icon" src="/assets/analytics-icon.svg" width="48" height="48" alt="">
  <div class="privacy-banner-copy">
   <h2 id="${titleId}">Аналитика</h2>
-  <p>Разрешить Яндекс Метрике вести статистику посещений?<br><a href="/consent-analytics.html"${settingsMode ? ' target="_blank" rel="noopener noreferrer"' : ''}>Подробнее об аналитике</a>.</p>
+  <p>Разрешить Яндекс Метрике вести статистику посещений?<br><a href="/consent-analytics.html">Подробнее об аналитике</a>.</p>
   ${settingsMode ? '<p role="status" data-privacy-status></p>' : ''}
  </div>
 `;

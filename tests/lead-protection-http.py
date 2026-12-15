@@ -73,7 +73,7 @@ def receiver(site, repo, root):
         cfg = {
             'FORM_ENABLED': True, 'SMTP_TRANSPORT_VERIFIED': True, 'ACCEPT_UNTESTED_MAIN': True,
             'HMAC_SECRET': 'fixture-hmac-' * 4, 'STATE_DIR': str(state), 'ORIGIN': origin,
-            'LEGAL_APPROVED': '2026-10-31',
+            'LEGAL_APPROVED': '2026-12-16',
         }
         cfg_code = '<?php $c=json_decode('+json.dumps(json.dumps(cfg))+',true);'
         cfg_code += """require_once getenv('QA_REPO').'/api/lead-core.php';
@@ -84,7 +84,7 @@ return $c+['MAIL_FROM'=>DomLead\\MAIL_FROM,'MAIL_TO'=>DomLead\\MAIL_TO,'MAIL_BCC
         env.update(LEAD_CONFIG=str(private/'config.php'), QA_REPO=str(repo))
         relay = repo/'api/lead-relay-rpc.php'
         db_file = state/'lead-outbox.sqlite3'
-        sample = common | dict(consentVersion='2026-10-31', website='', lotId='22825', lotPrice=7117760,
+        sample = common | dict(consentVersion='2026-12-16', website='', lotId='22825', lotPrice=7117760,
                                planView='furnished', requestKind='calc', email='synthetic@example.invalid',
                                channel='Telegram', callTime='12-15', calculation=dict(price=7117760, downPct=20,
                                term=20, rate=6, program='family'))

@@ -13,7 +13,7 @@ function analytics_valid(array $body, int $now): bool {
     $expected=$action==='allow'?['action','clientTime','consentVersion','purpose','token']:['action','consentVersion','purpose','token'];
     return in_array($action,['allow','validate','withdraw'],true) && $keys===$expected
         && ($body['purpose']??null)===ANALYTICS_PURPOSE
-        && in_array($body['consentVersion']??null, $action==='allow' ? [ANALYTICS_VERSION] : [ANALYTICS_VERSION, ANALYTICS_PREVIOUS_VERSION], true)
+        && in_array($body['consentVersion']??null, $action==='allow' ? [ANALYTICS_VERSION] : [ANALYTICS_VERSION, ANALYTICS_V3_VERSION, ANALYTICS_PREVIOUS_VERSION], true)
         && is_string($body['token']??null) && preg_match('/\A[a-f0-9]{64}\z/D',$body['token'])===1
         && ($action!=='allow'||(is_int($body['clientTime']??null)&&abs($now-$body['clientTime'])<=300000));
 }
@@ -79,7 +79,12 @@ function analytics_store(string $dir,array $body,int $now): array {
             if($row['withdrawn_at_ms']===null)analytics_statement($db,'UPDATE analytics_receipts SET withdrawn_at_ms=:at WHERE token_hash=:hash',[
                 'hash'=>$hash,'at'=>$now]);
         }elseif($row['granted_at_ms']===null||$row['withdrawn_at_ms']!==null||$row['expires_at_ms']<=$now||$row['consent_version']!==$body['consentVersion']
-            ||$row['document_sha256']!==($row['consent_version']===ANALYTICS_PREVIOUS_VERSION ? ANALYTICS_PREVIOUS_SHA : hash('sha256',ANALYTICS_TEXT))||$row['purpose']!==ANALYTICS_PURPOSE)throw new InvalidArgumentException('Receipt unavailable');
+            ||$row['document_sha256']!==(match ($row['consent_version']) {
+                ANALYTICS_PREVIOUS_VERSION => ANALYTICS_PREVIOUS_SHA,
+                ANALYTICS_V3_VERSION => ANALYTICS_V3_SHA,
+                ANALYTICS_VERSION => hash('sha256',ANALYTICS_TEXT),
+                default => null,
+            })||$row['purpose']!==ANALYTICS_PURPOSE)throw new InvalidArgumentException('Receipt unavailable');
         $db->exec('COMMIT');
         $result=['schemaVersion'=>1,'action'=>$action,'purpose'=>ANALYTICS_PURPOSE,'consentVersion'=>$body['consentVersion']];
         if($action!=='withdraw')$result+=['receiptId'=>$row['receipt_id'],'receivedAt'=>$row['granted_at_ms'],

@@ -8,10 +8,10 @@ use DomLead\Rejection;
 if (PHP_VERSION_ID < 80400 || PHP_VERSION_ID >= 80500) throw new RuntimeException('Run on PHP 8.4');
 $dir = sys_get_temp_dir().'/dom-lead-contract-'.bin2hex(random_bytes(6));
 mkdir($dir, 0700);
-$cfg = ['FORM_ENABLED'=>true,'SMTP_TRANSPORT_VERIFIED'=>true,'CONTROL_MAILBOX_VERIFIED'=>'azm1982@yandex.ru','OWNER_CONFIRMED_TO'=>'info@anyara.ru','ACCEPT_UNTESTED_MAIN'=>true,'LEGAL_MAIL_BCC'=>'azm1982@yandex.ru','LEGAL_APPROVED'=>'2026-10-31','HMAC_SECRET'=>str_repeat('fixture-only-',4),'STATE_DIR'=>$dir,
+$cfg = ['FORM_ENABLED'=>true,'SMTP_TRANSPORT_VERIFIED'=>true,'CONTROL_MAILBOX_VERIFIED'=>'azm1982@yandex.ru','OWNER_CONFIRMED_TO'=>'info@anyara.ru','ACCEPT_UNTESTED_MAIN'=>true,'LEGAL_MAIL_BCC'=>'azm1982@yandex.ru','LEGAL_APPROVED'=>'2026-12-16','HMAC_SECRET'=>str_repeat('fixture-only-',4),'STATE_DIR'=>$dir,
     'MAIL_TO'=>'info@anyara.ru','MAIL_BCC'=>'azm1982@yandex.ru','LEGAL_MAIL_TO'=>'info@anyara.ru'];
 $server = ['REQUEST_METHOD'=>'POST','CONTENT_TYPE'=>'application/json','HTTP_ORIGIN'=>DomLead\ORIGIN,'HTTP_X_LEAD_REQUEST'=>'1','HTTP_IDEMPOTENCY_KEY'=>str_repeat('a',32),'REMOTE_ADDR'=>'192.0.2.1'];
-$payload = ['name'=>'Синтетический тест','phone'=>'+70000000000','consent'=>true,'consentVersion'=>'2026-10-31','lotId'=>'22825','lotPrice'=>7117760,'category'=>'studio'];
+$payload = ['name'=>'Синтетический тест','phone'=>'+70000000000','consent'=>true,'consentVersion'=>'2026-12-16','lotId'=>'22825','lotPrice'=>7117760,'category'=>'studio'];
 $mails = []; $now = 1800000000; $checks = 0;
 $fake = function ($m) use (&$mails) { $mails[] = $m; return true; };
 function check(bool $ok): void { global $checks; $checks++; if (!$ok) throw new RuntimeException('Contract failed at check '.$checks); }

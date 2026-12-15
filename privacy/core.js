@@ -2,7 +2,7 @@
 const DAY=86400000, tokenPattern=/^[a-f0-9]{64}$/;
 export function validRecord(raw,c,now=Date.now()){
  try{const r=JSON.parse(raw);
-  if(!r||r.schemaVersion!==c.schemaVersion||![c.analyticsConsentVersion,c.previousAnalyticsConsentVersion].filter(Boolean).includes(r.consentVersion)||r.purpose!==c.purpose
+  if(!r||r.schemaVersion!==c.schemaVersion||![c.analyticsConsentVersion,c.analyticsV3Version,c.previousAnalyticsConsentVersion].filter(Boolean).includes(r.consentVersion)||r.purpose!==c.purpose
    ||!['denied','granted','withdrawn'].includes(r.choice)||!Number.isFinite(r.time)||!Number.isFinite(r.expiry)
    ||r.time>now+300000||r.expiry<=now||r.expiry-r.time>c.preferenceTtlDays*DAY)return null;
   if(r.choice==='granted'&&(!tokenPattern.test(r.token)||!['allow','validate'].includes(r.operation)))return null;

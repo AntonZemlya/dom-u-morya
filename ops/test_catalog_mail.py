@@ -33,7 +33,7 @@ def check(sink, base):
         'SMTP_USERNAME':'fixture-user','SMTP_PASSWORD':'fixture-password','SMTP_TEST_CA':str(sink/'server.crt'),
         'SMTP_RUNTIME':str(runtime),'MAIL_FROM':'sales@zhk-dom-umorya.ru','MAIL_TO':MAIL_TO,'MAIL_BCC':CONTROL,
         'OWNER_CONFIRMED_TO':MAIL_TO,'CONTROL_MAILBOX_VERIFIED':CONTROL,'LEGAL_MAIL_TO':MAIL_TO,
-        'LEGAL_MAIL_BCC':CONTROL,'LEGAL_APPROVED':'2026-10-31','FORM_ENABLED':True,'SMTP_TRANSPORT_VERIFIED':True,
+        'LEGAL_MAIL_BCC':CONTROL,'LEGAL_APPROVED':'2026-12-16','FORM_ENABLED':True,'SMTP_TRANSPORT_VERIFIED':True,
         'ACCEPT_UNTESTED_MAIN':True,
     }
     cfg_path = private/'config.php'

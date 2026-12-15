@@ -952,7 +952,7 @@ async function handleSubmit(){
     return;
   }
   const payload = {name:state.name.trim(), phone:'+' + state.phone.replace(/\D/g, ''), consent:true,
-    consentVersion:'2026-10-31', lotId:state.snapshot?.lotId || '', category:state.planChoice || '',
+    consentVersion:'2026-12-16', lotId:state.snapshot?.lotId || '', category:state.planChoice || '',
     requestKind:state.snapshot?.kind || 'general', planView:state.snapshot?.planView || '',
     email:state.email.trim(), channel:state.channel, callTime:state.callTime,
     website:document.getElementById('website-input').value};
@@ -1052,7 +1052,7 @@ function renderContactArea(){
     .then(r=>r.ok ? r.json() : null).then(result=>{
       if (typeof result?.enabled !== 'boolean') throw new Error('settings_unavailable');
       state.captcha = {captchaRequired: result.captchaRequired === true, siteKey: result.siteKey};
-      state.formEnabled = result.enabled && result.consentVersion === '2026-10-31';
+      state.formEnabled = result.enabled && result.consentVersion === '2026-12-16';
     }).catch(()=>{
       // The POST handler still enforces the server's form and consent settings.
       state.captcha = null;

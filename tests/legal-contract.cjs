@@ -1,29 +1,19 @@
 const assert=require('node:assert/strict');
 const fs=require('node:fs'),path=require('node:path');
-const {execFileSync}=require('node:child_process');
-const {withNofollow}=require('./external-links.cjs');
+const {createHash}=require('node:crypto');
+// Pin the reviewed article separately from generated fonts, navigation and footer.
+const editions = {
+  'privacy.html':'b5a18c32e4922bbe3970079b96e5e557ef43d1f297904ef84984792e222c945a',
+  'consent-personal-data.html':'f956b794910c24f1768a567cb8acfc681ba0c18e3b515ad264bb5c6e3ceb3f62',
+};
 module.exports=function legalContract(root){
- for(const [name,sections] of [['privacy.html',['general','data','operations','conditions','security','updates','technical','purposes']],['consent-personal-data.html',['confirmation','duration','withdrawal']]]){
+ for(const [name,digest] of Object.entries(editions)){
   const html=fs.readFileSync(path.join(root,name),'utf8');
-  const old=withNofollow(execFileSync('git',['show','f2f61dd:'+name],{cwd:root,encoding:'utf8'}));
-  const unchanged=text=>{
-   text=text.replace(/<!-- METRICA-001 shared privacy -->[\s\S]*?<\/script>\n/,'')
-    .replace(/<!-- METRICA-001 navigation -->[\s\S]*?<!-- \/METRICA-001 navigation -->\n/,'');
-   // PAGESPEED-MOBILE-001 / LOGO-NAV-001: normalize only the two authorized
-   // presentation changes; the legal text remains compared byte for byte.
-   text=text.replace(/<!-- PERFORMANCE:fonts:start -->[\s\S]*?<!-- PERFORMANCE:fonts:end -->/,
-     '<link rel="stylesheet" href="assets/fonts/fonts.css">')
-    .replace(/<a href="\/" class="logo-link"><img([^>]*)>/,(_,attrs)=>'<a href="index.html" class="logo-link"><img'+attrs.replace(/ srcset="[^"]*" sizes="[^"]*" fetchpriority="high"/,'')+'>');
-   // Owner's 03 Nov follow-up shares the main footer on all pages and removes
-   // its operator line. Footer parity is checked by the corpus analytics test;
-   // the legal article and form/SMTP contract retain the original comparison.
-   text=text.replace(/<!-- CONTENT:footer:(?:start|end) -->\n/g,'')
-    .replace(/<footer\b[\s\S]*?<\/footer>/,'');
-   for(const id of sections)text=text.replace(new RegExp(`<section id="${id}"[\\s\\S]*?<\\/section>`),'');
-   return text.replace(/<p class="legal-date">[\s\S]*?<\/p>/,'');
-  };
-  assert.equal(unchanged(html),unchanged(old),'Only FORM-004 and METRICA-001 legal boundaries may change: '+name);
-  for(const value of ['ИП Саврасов','2026-10-31','Jino','sales@zhk-dom-umorya.ru','info@anyara.ru','azm1982@yandex.ru','SMTP','STARTTLS','пока не установлены','не более 30 дней','рассыл'])assert.ok(html.includes(value),name+': '+value);
-  assert.doesNotMatch(html,/Сейчас отправка формы на сайте не подключена|Код сайта не отправляет поля|серверный приём формы не подключён/);
+  const body=html.match(/<main[\s\S]*?<\/main>/)[0];
+  assert.equal(createHash('sha256').update(body).digest('hex'),digest,name+': review changes to the legal text');
+  for(const value of ['Саврасов','info@anyara.ru','366210396814','318366800035941','не более 30 дней','180 дней','рассыл'])assert.ok(body.includes(value),name+': '+value);
+  assert.doesNotMatch(html,/azm1982|Telegram|SmartCaptcha|OpenStreetMap|smtp\.jino|STARTTLS|sales@|href="privacy.html"[^>]+target=/i);
+  assert.equal((body.match(/class="legal-date"/g)||[]).length,1);
+  assert.doesNotMatch(body,/<nav[^>]+legal-toc[^>]*>[^]*?class="legal-related"/);
  }
 };

@@ -81,10 +81,12 @@ const near=(a,b,message)=>assert.ok(Math.abs(a-b)<=tolerance,`${message}: ${a}px
     const bounds=await target.boundingBox();
     assert.ok(bounds.height>=24&&bounds.width>=44,name+': legal control has at least a 24×44px hit area');
    }
-   const [policy]=await Promise.all([p.waitForEvent('popup'),p.keyboard.press('Enter')]);
-   await policy.waitForURL(site.url+'/privacy.html');
-   await policy.getByRole('heading',{level:1,name:'Политика в отношении обработки персональных данных'}).waitFor();
-   await policy.close();
+   assert.equal(await link.getAttribute('target'),null);
+   await Promise.all([p.waitForEvent('domcontentloaded'),p.keyboard.press('Enter')]);
+   assert.equal(p.url(),site.url+'/privacy.html');
+   assert.equal(context.pages().length,1);
+   await p.getByRole('heading',{level:1,name:'Политика обработки персональных данных'}).waitFor();
+   await p.goto(site.url+'/'+name);await stable(p);await footer.scrollIntoViewIfNeeded();
    await link.focus();await p.keyboard.press('Tab');
    assert.ok(await settings.evaluate(e=>e===document.activeElement&&getComputedStyle(e).outlineStyle==='solid'));
    await p.keyboard.press('Enter');assert.equal(await p.locator('#privacy-settings').isVisible(),true);await p.keyboard.press('Escape');

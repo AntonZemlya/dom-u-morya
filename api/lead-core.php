@@ -13,8 +13,10 @@ function protection(): array {
     return \SiteLeads\settings($path);
 }
 
-const CONSENT_VERSION = '2026-10-31';
-const CONSENT_SHA256 = 'da6f6c8f70d810d174bcd3ce473ba9051efd2e5669ce3dd5f9406219df39a959';
+const CONSENT_VERSION = '2026-12-16';
+const CONSENT_SHA256 = 'd3fd57c561b744de31b94155f2e5db6f432630befb191985cff76183f7784e0a';
+const PREVIOUS_CONSENT_VERSION = '2026-10-31';
+const PREVIOUS_CONSENT_SHA256 = 'da6f6c8f70d810d174bcd3ce473ba9051efd2e5669ce3dd5f9406219df39a959';
 const MAIL_FROM = 'sales@zhk-dom-umorya.ru';
 const MAIL_TO = 'info@anyara.ru';
 const MAIL_BCC = 'azm1982@yandex.ru';
@@ -37,7 +39,16 @@ function config(): array {
     $root = realpath(dirname(__DIR__));
     if (!$real || str_starts_with($real, $root . DIRECTORY_SEPARATOR)) return [];
     $value = require $real;
-    return is_array($value) ? $value : [];
+    if (!is_array($value)) return [];
+    // Version-specific authorization keeps the previous release independently usable.
+    $approval = dirname($real).'/consent-'.CONSENT_VERSION.'.sha256';
+    if (is_file($approval) && !is_link($approval) && (fileperms($approval) & 0777) === 0600
+        && fileowner($approval) === fileowner($real)
+        && trim((string)file_get_contents($approval)) === CONSENT_SHA256
+        && hash_file('sha256', dirname(__DIR__).'/consent-personal-data.html') === CONSENT_SHA256) {
+        $value['LEGAL_APPROVED'] = CONSENT_VERSION;
+    }
+    return $value;
 }
 
 function enabled(array $config): bool {
@@ -338,25 +349,26 @@ function outboxDatabase(array $cfg): \PDO {
     return $db;
 }
 
-function recordConsent(\PDO $db, string $id, int $at, string $delivery): void {
+function recordConsent(\PDO $db, string $id, int $at, string $delivery, string $version = CONSENT_VERSION): void {
+    $hash = match ($version) { CONSENT_VERSION => CONSENT_SHA256, PREVIOUS_CONSENT_VERSION => PREVIOUS_CONSENT_SHA256 };
     \SiteLeads\sql($db, "INSERT INTO dom_consent_receipts VALUES (?,?,?,?,'respond_to_enquiry','checkbox_and_submit',?)
         ON CONFLICT(id) DO UPDATE SET delivery='mail_delivered'
         WHERE excluded.delivery='mail_delivered' AND dom_consent_receipts.delivery='mail_unresolved'",
-        [$id, $at, CONSENT_VERSION, CONSENT_SHA256, $delivery]);
+        [$id, $at, $version, $hash, $delivery]);
 }
 
 /** Recover only facts actually recorded by the old form. */
 function importConsentReceipts(\PDO $db, array $items): int {
     $missing = 0;
     foreach ($items as $item) {
-        if (($item['consentVersion'] ?? null) !== CONSENT_VERSION
+        if (!in_array($item['consentVersion'] ?? null, [CONSENT_VERSION, PREVIOUS_CONSENT_VERSION], true)
             || !is_int($item['created'] ?? null) || $item['created'] <= 0
             || !preg_match('/\A[0-9]{8}-[a-f0-9]{16}\z/', $item['id'] ?? '')) {
             ++$missing;
             continue;
         }
         recordConsent($db, $item['id'], $item['created'],
-            $item['status'] === 'accepted' ? 'mail_delivered' : 'mail_unresolved');
+            $item['status'] === 'accepted' ? 'mail_delivered' : 'mail_unresolved', $item['consentVersion']);
     }
     return $missing;
 }

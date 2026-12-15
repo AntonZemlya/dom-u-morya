@@ -54,7 +54,7 @@ async function freePort(){return new Promise(r=>{const s=net.createServer();s.li
       if(failure==='after-write')return route.abort('failed');
       return route.fulfill({status:response.status,body:text,contentType:'application/json'}).catch(()=>{});
      }
-     if(u.pathname==='/api/form-status.php')return route.fulfill({contentType:'application/json',body:JSON.stringify({enabled:true,ready:true,consentVersion:'2026-10-31'})});
+     if(u.pathname==='/api/form-status.php')return route.fulfill({contentType:'application/json',body:JSON.stringify({enabled:true,ready:true,consentVersion:'2026-12-16'})});
      if(u.pathname==='/api/lead.php')return route.fulfill({status:controls.leadStatus,contentType:'application/json',body:JSON.stringify(controls.leadBody)});
      const relative=u.pathname==='/'?'index.html':decodeURIComponent(u.pathname.slice(1));
      const file=path.resolve(root,relative);if(!file.startsWith(root+path.sep)||!fs.existsSync(file))return route.fulfill({status:404,body:''});
@@ -104,7 +104,7 @@ async function freePort(){return new Promise(r=>{const s=net.createServer();s.li
    const original=await p.evaluate(()=>JSON.parse(localStorage.getItem('domUMorya_analyticsConsent_v1')));
    await p.reload();await p.waitForFunction(()=>window.__calls.some(a=>a[1]==='hit'));assert.equal(f.operations.filter(a=>a==='allow').length,1);assert.ok(f.operations.includes('validate'));
    assert.equal((await p.evaluate(()=>JSON.parse(localStorage.getItem('domUMorya_analyticsConsent_v1')).time)),original.time);
-   await p.locator('.footer-legal a[href="privacy.html"]').first().evaluate(a=>a.removeAttribute('target'));await p.locator('.footer-legal a[href="privacy.html"]').first().click();await p.waitForFunction(()=>window.__calls.some(a=>a[1]==='hit'));
+   await p.locator('.footer-legal a[href="privacy.html"]').first().click();await p.waitForFunction(()=>window.__calls.some(a=>a[1]==='hit'));
    const second=await f.context.newPage();await second.goto(origin+'/consent-analytics.html');await second.waitForFunction(()=>window.__calls.some(a=>a[1]==='hit'));
    await p.locator('[data-privacy-settings]').first().click();f.controls.failWithdraw=true;await p.locator('[data-privacy-deny]').click();
    await second.waitForFunction(()=>window.disableYaCounter123456789===true);assert.equal(await p.evaluate(()=>JSON.parse(localStorage.getItem('domUMorya_analyticsConsent_v1')).choice),'withdrawn');

@@ -15,7 +15,7 @@ try{
  $r=analytics_store($dir,$payload,$now);$db=analytics_db($dir);
  check($db->querySingle('SELECT COUNT(*) FROM analytics_receipts')===1,'Single grant');
  check((fileperms($dir.'/metrica-consent.sqlite3')&0077)===0,'Owner only');
- check($r['documentSha256']===hash_file('sha256',__DIR__.'/../ops/analytics/consent-analytics-2026-12-09-v3.txt'),'Immutable text SHA');
+ check($r['documentSha256']===hash_file('sha256',__DIR__.'/../ops/analytics/consent-analytics-2026-12-16-v4.txt'),'Immutable text SHA');
  check($r===analytics_store($dir,$payload,$now+1),'Idempotent double allow');
  $retryAt=$now+600000;
  reject(fn()=>analytics_store($dir,$payload,$retryAt),'Stale client timestamp is rejected');
@@ -50,6 +50,10 @@ try{
  $oldDir=$base.'/edition';mkdir($oldDir,0700);
  $prior=analytics_store($oldDir,$payload,$now);
  $d=analytics_db($oldDir);
+ analytics_statement($d,'UPDATE analytics_receipts SET consent_version=:version, document_sha256=:doc',
+     ['version'=>ANALYTICS_V3_VERSION,'doc'=>hash_file('sha256',__DIR__.'/../ops/analytics/consent-analytics-2026-12-09-v3.txt')]);
+ $v3=analytics_store($oldDir,array_replace($validate,['consentVersion'=>ANALYTICS_V3_VERSION]),$now+1);
+ check($v3['documentSha256']===ANALYTICS_V3_SHA && $v3['expiresAt']===$prior['expiresAt'],'v3 receipt survives upgrade');
  analytics_statement($d,'UPDATE analytics_receipts SET consent_version=:version, document_sha256=:doc, purge_at_ms=:purge',
      ['version'=>ANALYTICS_PREVIOUS_VERSION,'doc'=>ANALYTICS_PREVIOUS_SHA,'purge'=>$prior['expiresAt']+30*86400000]);
  $d->close();

@@ -28,7 +28,7 @@ fs.writeFileSync(temp+'/mode','success');
 const smtp=spawn('python3',['-B','tests/smtp-fixture.py',temp],{cwd:root,stdio:['ignore','ignore','pipe']});
 const socket=net.createServer();await new Promise(r=>socket.listen(0,'127.0.0.1',r));const port=socket.address().port;await new Promise(r=>socket.close(r));
 const origin=`http://127.0.0.1:${port}`,cfgPath=path.join(temp,'config.php');
-const base={FORM_ENABLED:true,SMTP_TRANSPORT_VERIFIED:true,CONTROL_MAILBOX_VERIFIED:'azm1982@yandex.ru',OWNER_CONFIRMED_TO:'info@anyara.ru',ACCEPT_UNTESTED_MAIN:true,LEGAL_MAIL_BCC:'azm1982@yandex.ru',LEGAL_APPROVED:'2026-10-31',HMAC_SECRET:'fixture-only-'.repeat(4),STATE_DIR:temp+'/state',ORIGIN:origin,
+const base={FORM_ENABLED:true,SMTP_TRANSPORT_VERIFIED:true,CONTROL_MAILBOX_VERIFIED:'azm1982@yandex.ru',OWNER_CONFIRMED_TO:'info@anyara.ru',ACCEPT_UNTESTED_MAIN:true,LEGAL_MAIL_BCC:'azm1982@yandex.ru',LEGAL_APPROVED:'2026-12-16',HMAC_SECRET:'fixture-only-'.repeat(4),STATE_DIR:temp+'/state',ORIGIN:origin,
  MAIL_FROM:'sales@zhk-dom-umorya.ru',MAIL_TO:'info@anyara.ru',MAIL_BCC:'azm1982@yandex.ru',LEGAL_MAIL_TO:'info@anyara.ru',
  SMTP_HOST:'127.0.0.1',SMTP_SECURITY:'starttls',SMTP_USERNAME:'fixture-user',SMTP_PASSWORD:'fixture-password',SMTP_TEST_CA:temp+'/ca.crt',SMTP_RUNTIME:privateRuntime};
 const config=(extra={})=>fs.writeFileSync(cfgPath,'<?php return json_decode('+JSON.stringify(JSON.stringify({...base,...extra}))+', true);',{mode:0o600});
@@ -43,7 +43,7 @@ const privateAudit=id=>Object.values(JSON.parse(fs.readFileSync(temp+'/state/sta
 const formatChecks=(m,id)=>{
  assert.equal(m.subject,'ЖК «Дом у моря» — новая заявка');assert.equal(m.messageId,'<'+id+'@zhk-dom-umorya.ru>');
  for(const secret of [id,'Оператор:','UTC','consent-personal-data.html','/#contact','family','regional','custom'])assert.ok(![m.subject,m.body].join(' ').includes(secret),'No technical value: '+secret);
- const audit=privateAudit(id);assert.equal(audit.consentVersion,'2026-10-31');assert.equal(audit.status,'accepted');
+ const audit=privateAudit(id);assert.equal(audit.consentVersion,'2026-12-16');assert.equal(audit.status,'accepted');
  assert.equal(plain(m).split('\n')[1],moscow(audit.created));assert.doesNotMatch(plain(m),/\n{3,}/);
  return moscow(audit.created);
 };
@@ -58,7 +58,7 @@ try{
  server=spawn(php,['-n','-d','disable_functions=mail','-d','display_errors=0','-S',`127.0.0.1:${port}`,'-t',path.join(root,'dist')],
   {cwd:root,env:{...process.env,LEAD_CONFIG:cfgPath,LEAD_SMTP_TEST:'1'},stdio:['ignore','ignore','pipe']});server.stderr.on('data',b=>{log+=b;});
  let ready=false;for(let i=0;i<100;i++){try{await fetch(origin+'/api/form-status.php');ready=true;break;}catch{}await pause(50);}assert.ok(ready);
- const payload={name:'Синтетический SMTP E2E',phone:'+70000000000',consent:true,consentVersion:'2026-10-31',lotId:'22825',lotPrice:7117760,category:'studio',planView:'furnished',
+ const payload={name:'Синтетический SMTP E2E',phone:'+70000000000',consent:true,consentVersion:'2026-12-16',lotId:'22825',lotPrice:7117760,category:'studio',planView:'furnished',
   requestKind:'calc',email:'synthetic@example.invalid',channel:'Telegram',callTime:'12-15',calculation:{price:7117760,downPct:20,term:20,rate:6,program:'family'}};
  const post=(p=payload,key=randomUUID(),headers={})=>fetch(origin+'/api/lead.php',{method:'POST',headers:{'Content-Type':'application/json','Origin':origin,'X-Lead-Request':'1','Idempotency-Key':key,...headers},body:typeof p==='string'?p:JSON.stringify(p)});
  const status=async()=>await(await fetch(origin+'/api/form-status.php')).json();
@@ -72,7 +72,7 @@ try{
  assert.ok(mails().length===1 && owner.recipients.length===1 && owner.recipients[0].trim()==='<'+base.MAIL_BCC+'>');
  assert.ok(owner.headers.includes(base.MAIL_BCC) && !owner.headers.includes(base.MAIL_TO) && !/^(?:Cc|Bcc|Reply-To):/im.test(owner.headers));
  console.log('PASS private SMTP envelope and headers');
- reset();config({FORM_ENABLED:false});assert.deepEqual(await status(),{enabled:false,ready:true,consentVersion:'2026-10-31'});
+ reset();config({FORM_ENABLED:false});assert.deepEqual(await status(),{enabled:false,ready:true,consentVersion:'2026-12-16'});
  assert.equal((await post()).status,503);assert.equal(audit().length,0,'Disabled readiness must not connect to SMTP');config();
  for(const invalidState of ['', '{broken', '{"items":false,"rates":{}}']){
   reset();fs.writeFileSync(temp+'/state/state.json',invalidState);assert.equal((await status()).ready,false);assert.equal(audit().length,0);

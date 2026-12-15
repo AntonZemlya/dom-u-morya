@@ -14,7 +14,7 @@ function protection(): array {
 }
 
 const CONSENT_VERSION = '2026-12-16';
-const CONSENT_SHA256 = 'd3fd57c561b744de31b94155f2e5db6f432630befb191985cff76183f7784e0a';
+const CONSENT_SHA256 = '52af4d95dbb64e2e19b76eb51adb0c002daa1e8e8ccc921fc588e03415d6853e';
 const PREVIOUS_CONSENT_VERSION = '2026-10-31';
 const PREVIOUS_CONSENT_SHA256 = 'da6f6c8f70d810d174bcd3ce473ba9051efd2e5669ce3dd5f9406219df39a959';
 const MAIL_FROM = 'sales@zhk-dom-umorya.ru';
@@ -40,8 +40,8 @@ function config(): array {
     if (!$real || str_starts_with($real, $root . DIRECTORY_SEPARATOR)) return [];
     $value = require $real;
     if (!is_array($value)) return [];
-    // Version-specific authorization keeps the previous release independently usable.
-    $approval = dirname($real).'/consent-'.CONSENT_VERSION.'.sha256';
+    // Version- and file-specific authorization keeps the previous release independently usable.
+    $approval = dirname($real).'/consent-'.CONSENT_VERSION.'-'.CONSENT_SHA256.'.sha256';
     if (is_file($approval) && !is_link($approval) && (fileperms($approval) & 0777) === 0600
         && fileowner($approval) === fileowner($real)
         && trim((string)file_get_contents($approval)) === CONSENT_SHA256

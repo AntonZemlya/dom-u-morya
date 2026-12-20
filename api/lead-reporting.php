@@ -181,7 +181,7 @@ function siteSummary(string $dir, string $queue, int $start, int $end, int $now,
             }
             $recovered[$stage] = ($recovered[$stage] ?? 0) + $error['total'];
         }
-        foreach ($recovered as $stage => $total) $recovered[$stage] = $labels[$stage].' — '.$total;
+        foreach ($recovered as $stage => $total) $recovered[$stage] = $labels[$stage].' снова работает. Неудачных попыток — '.$total.'.';
         $problems = array_unique($problems);
         $attention = (bool)$problems;
         return compact('unavailable', 'routes', 'counts', 'accepted', 'captcha', 'delivery', 'check', 'attention', 'technical', 'problems', 'recovered');
@@ -192,64 +192,61 @@ function siteSummary(string $dir, string $queue, int $start, int $end, int $now,
 
 function reportDocument(int $start, int $end, int $number, bool $overdue, array $sites): array
 {
-    $body = ['Защита форм ЖК', 'Отчёт № '.$number.($overdue ? ' · просроченный запуск' : ''),
-        'Период с '.reportTime($start).' до '.reportTime($end).' МСК (верхняя граница не включается).',
-        'Состояние доставки и технических проверок указано на момент формирования.'];
     $send = $number <= 3;
+    $accepted = $review = $blocked = $missing = 0;
+    $issues = $details = [];
     foreach (REPORT_SITES as $site => $title) {
-        array_push($body, '', $title);
         $row = $sites[$site] ?? null;
         if ($row === null) {
-            array_push($body, 'Данные недоступны. Требуется проверить журнал, сроки хранения и задачу очистки.');
+            $issues[] = $title.' — данные недоступны. Проверьте журнал и сбор отчёта.';
+            $missing++;
             $send = true;
             continue;
         }
         $c = $row['counts'];
-        $blocked = $c['honeypot'] + $c['captcha_rejected'] + $c['captcha_required'] + ($c['other_attempts'] ?? 0);
-        $error = $c['captcha_unavailable'] + $row['technical'];
-        $unverified = $c['captcha_legacy_unverified'] ?? 0;
-        $check = implode('; ', $row['check']).'.';
-        if ($row['accepted'] === 0 && $blocked === 0 && $c['captcha_unavailable'] === 0 && $unverified === 0) {
-            $body[] = 'За отчётный период попыток отправки не зарегистрировано. Техническая проверка: '.$check;
-        } else {
-            if ($row['accepted'] > 0 && ($row['routes']['normal'] ?? 0) === $row['accepted'] && ($row['captcha']['verified'] ?? 0) === $row['accepted']
-                && $blocked === 0 && $error === 0 && !$row['attention']) {
-                $body[] = 'Заявки обрабатывались штатно. Блокировок и технических ошибок не зарегистрировано.';
+        $rejected = $c['captcha_rejected'] + $c['captcha_required'];
+        $denied = $c['honeypot'] + $rejected + ($c['other_attempts'] ?? 0);
+        $send = $send || $denied > 0 || $c['captcha_unavailable'] > 0 || $row['technical'] > 0 || $row['attention'];
+        $accepted += $row['accepted'];
+        $blocked += $denied;
+        $with = $row['routes']['private_review_verified'] ?? 0;
+        $without = $row['routes']['private_review_unverified'] ?? 0;
+        $review += $with + $without;
+
+        $sent = [];
+        $alerts = array_filter($row['problems'] ?? [], static fn($p) => !str_ends_with($p, ' — незавершённая доставка'));
+        foreach (['mail'=>'Почта', 'telegram'=>'Telegram', 'private_review_verified'=>'Почта владельца с капчей',
+                  'private_review_unverified'=>'Почта владельца без капчи'] as $channel => $label) {
+            $d = $row['delivery'][$channel] ?? [];
+            if (!empty($d['delivered'])) $sent[] = $label.' — '.$d['delivered'];
+            foreach (['waiting'=>'в очереди', 'failed'=>'не доставлено', 'uncertain'=>'доставка не подтверждена'] as $key => $status) {
+                if (!empty($d[$key])) $alerts[] = $label.' — '.$status.' '.$d[$key];
             }
-            $body[] = 'Техническая проверка: '.$check;
         }
-        $captcha = $row['captcha'] ?? ['verified'=>0, 'technical'=>0, 'legacy'=>0, 'unknown'=>$row['accepted']];
-        array_push($body, 'Уникальные принятые заявки: '.$row['accepted'],
-            '  Обычные (включая прежний маршрут) — '.($row['routes']['normal'] ?? $row['accepted']),
-            '  Владельцу с подтверждённой капчей — '.($row['routes']['private_review_verified'] ?? 0),
-            '  Владельцу без подтверждения капчи — '.($row['routes']['private_review_unverified'] ?? 0),
-            '  SmartCaptcha подтверждена: '.$captcha['verified'],
-            '  Без подтверждения: '.($captcha['technical'] + $captcha['legacy']).' (техническая причина — '.$captcha['technical'].', старая форма — '.$captcha['legacy'].')',
-            '  Результат неизвестен: '.$captcha['unknown'],
-            'Попытки отправки (включая повторы)',
-            'Honeypot: '.$c['honeypot'],
-            'Проверка SmartCaptcha не пройдена: '.($c['captcha_rejected'] + $c['captcha_required']),
-            'Технические ошибки проверки SmartCaptcha: '.$c['captcha_unavailable'],
-            'Прочие отклонённые попытки: '.($c['other_attempts'] ?? 0),
-            'Письма с недоступной проверкой реестра — '.($row['unavailable'] ?? 0),
-            'Технические события доставки и диагностики: '.$row['technical']);
-        if ($unverified > 0) {
-            $body[] = 'Запросы без полей SmartCaptcha: '.$unverified;
+        if ($row['attention'] && !$alerts) $alerts = ['проверьте журнал работы формы'];
+        if ($alerts) $issues[] = $title.' · '.implode('. ', $alerts).'.';
+
+        $notes = [];
+        foreach (['принято'=>$row['accepted'], 'на проверку с капчей'=>$with, 'на проверку без капчи'=>$without,
+                  'нет результата капчи'=>$row['captcha']['unknown'] ?? 0, 'запросов со старой формы'=>$c['captcha_legacy_unverified'] ?? 0,
+                  'заполнено скрытое поле'=>$c['honeypot'], 'не прошли капчу'=>$rejected,
+                  'других отклонений'=>$c['other_attempts'] ?? 0, 'ошибок проверки капчи'=>$c['captcha_unavailable'],
+                  'не удалось сверить с отметками спама'=>$row['unavailable'] ?? 0] as $label => $n) {
+            if ($n) $notes[] = $label.' '.$n;
         }
-        foreach (['mail' => 'Почта', 'telegram' => 'Telegram', 'private_review_verified'=>'Владельцу с проверкой капчи',
-                  'private_review_unverified'=>'Владельцу без проверки капчи'] as $channel => $label) {
-            if (!isset($row['delivery'][$channel])) continue;
-            $d = $row['delivery'][$channel];
-            $body[] = $label.' — доставлено '.$d['delivered'].', ожидает '.$d['waiting'].', ошибка '.$d['failed'].', неопределённый результат '.$d['uncertain'].'.';
+        if ($notes) $details[] = $title.' · '.implode(' · ', $notes);
+        if ($sent) $details[] = $title.' · Доставлено · '.implode(' · ', $sent);
+        foreach ($row['recovered'] ?? [] as $event) {
+            $details[] = $title.' · '.$event;
         }
-        $body[] = 'Восстановившиеся сбои: '.(implode(', ', $row['recovered'] ?? []) ?: 'нет').'.';
-        $body[] = $row['attention']
-            ? 'Активные проблемы: '.implode('; ', $row['problems'] ?? $row['check']).'.'
-            : (!empty($row['recovered']) ? 'Связь восстановлена, вмешательство не требуется.'
-                : 'Активных проблем не выявлено.');
-        $send = $send || $blocked > 0 || $error > 0 || $row['attention'];
     }
-    return ['send' => $send, 'subject' => 'Защита форм ЖК — '.reportTime($end).' МСК', 'body' => implode("\r\n", $body)];
+    $status = $issues ? 'Требуется проверка' : ($review ? 'Проверьте заявки в почте' : 'Действий не требуется');
+    $summary = 'Принято заявок — '.$accepted.' · Из них на проверку — '.$review.' · Отклонено попыток — '.$blocked;
+    if ($missing) $summary = 'По доступным данным · '.$summary;
+    $period = 'Период с '.reportTime($start).' до '.reportTime($end).' МСК'.($overdue ? ' · просроченный запуск' : '');
+    $body = [$status, ...$issues, $summary, ...$details, $period];
+    return ['send'=>$send, 'subject'=>'Защита форм ЖК · '.$status.' · '.substr(reportTime($end), 0, 10),
+        'body'=>implode("\r\n", $body)];
 }
 
 function stageReport(PDO $db, int $activation, int $now, callable $collect): void
@@ -291,17 +288,19 @@ function stageNotices(PDO $db, array $dirs, int $activation, int $now): void
         }
         foreach ($rows as $item) {
             $open = $item['code'] === 'incident';
-            $title = $open ? 'Технический сбой формы' : 'Работа формы восстановлена';
-            $stage = match ($item['stage']) {
-                'captcha','captcha_probe' => 'SmartCaptcha',
-                'mail','smtp_config' => 'Почта',
-                'private_review_verified','private_review_unverified','owner_config' => 'Почта владельца',
-                'telegram','telegram_check' => 'Telegram',
-                default => 'Обработка заявок',
+            [$stage, $action] = match ($item['stage']) {
+                'mail' => ['Задержка писем с заявками', 'Проверьте Telegram. Письма могут прийти позже.'],
+                'smtp_config' => ['Недоступны настройки почты', 'Проверьте почтовый обработчик на Jino.'],
+                'private_review_verified','private_review_unverified','owner_config' =>
+                    ['Проблема с письмами на проверку', 'Проверьте доставку на почту владельца.'],
+                'captcha','captcha_probe' => ['Сбой проверки капчи', 'Проверьте письма с непроверенными заявками.'],
+                'telegram','telegram_check' => ['Проблема с Telegram', 'Проверьте почту и связь с Telegram.'],
+                default => ['Проблема с обработкой заявок', 'Проверьте журнал обработки заявок.'],
             };
-            reportMail($db, $site.'-'.$item['seq'], 'incident', $now, $title.' · '.REPORT_SITES[$site],
-                $title.' · '.REPORT_SITES[$site]."\r\n".'Время: '.reportTime((int)$item['ts'])." МСК\r\nЭтап: ".$stage.
-                "\r\nНомер события: ".$item['seq']);
+            $title = ($open ? '' : 'Проблема устранена · ').$stage.' · '.REPORT_SITES[$site];
+            $body = $title."\r\n".reportTime((int)$item['ts'])." МСК\r\n".
+                ($open ? $action : 'Сервис снова доступен.')."\r\nСобытие № ".$item['seq'];
+            reportMail($db, $site.'-'.$item['seq'], 'incident', $now, $title, $body);
         }
     }
 }

@@ -36,6 +36,24 @@ check($count() === 3, 'First three even when quiet; fourth silent; reruns idempo
 check((int)sql($db, 'SELECT periods FROM report_cursor')->fetchColumn() === 4, 'Quiet periods advance');
 check(str_contains(sql($db,'SELECT body FROM report_mail ORDER BY ts LIMIT 1')->fetchColumn(),
     'с 08.12.2026 17:00 до 09.12.2026 09:30'), 'First period starts with activation');
+$sample = $rows;
+$sample['dom-u-morya']['accepted'] = 1;
+$sample['dom-u-morya']['recovered'] = ['mail'=>'Почта снова работает. Неудачных попыток — 6.'];
+$sample['dom-u-morya']['technical'] = 6;
+$sample['dom-u-morya']['delivery']['mail']['delivered'] = 1;
+$sample['dom-u-morya']['delivery']['telegram']['delivered'] = 1;
+$brief = reportDocument($active, $first, 7, false, $sample);
+check($brief['send'] && str_contains($brief['subject'], 'Действий не требуется')
+    && str_contains($brief['body'], 'Почта снова работает. Неудачных попыток — 6')
+    && str_contains($brief['body'], 'Принято заявок — 1') && !str_contains($brief['body'], 'кварталы')
+    && str_contains($brief['body'], 'Почта — 1 · Telegram — 1') && strlen($brief['body']) < 700, 'Six retries are not six leads, quiet sites omitted');
+$sample['zhk-u']['accepted'] = 1;
+$sample['zhk-u']['routes']['private_review_verified'] = 1;
+$sample['dom-u-morya']['routes']['private_review_unverified'] = 1;
+$brief = reportDocument($active,$first,7,false,$sample);
+check(str_contains($brief['subject'],'Проверьте заявки') && str_contains($brief['body'],'Из них на проверку — 2')
+    && str_contains($brief['body'],'на проверку с капчей 1') && str_contains($brief['body'],'на проверку без капчи 1'),
+    'Private reviews included in total exactly once');
 unset($rows['zhk-u']);
 $rows['dom-u-morya']['counts']['captcha_unavailable'] = 2;
 $rows['dom-u-morya']['delivery']['mail']['waiting'] = 1;
@@ -44,11 +62,12 @@ $rows['dom-u-morya']['attention'] = true;
 $rows['dom-u-morya']['check'][2] = 'Telegram — нет свежего сигнала VPS';
 $rows['sadovye-kvartaly']['check'][2] = 'Telegram — VPS не подтвердил группу или права бота (15.12.2026 10:28 МСК)';
 $rows['sadovye-kvartaly']['attention'] = true;
+$rows['sadovye-kvartaly']['problems'] = ['Telegram — VPS не подтвердил группу или права бота'];
 stageReport($db, $active, $first+6*86400+3600, static fn() => $rows);
 check($count() === 4, 'One report covers missed boundaries');
 $overdue = sql($db,'SELECT body FROM report_mail ORDER BY ts DESC LIMIT 1')->fetchColumn();
 check(str_contains($overdue,'просроченный') && str_contains($overdue,'с 12.12.2026 09:30 до 15.12.2026 09:30'), 'Explicit catch-up period');
-check(str_contains($overdue,'Данные недоступны') && str_contains($overdue,'ошибки проверки SmartCaptcha: 2'), 'Missing site and technical errors');
+check(str_contains($overdue,'данные недоступны') && str_contains($overdue,'ошибок проверки капчи 2'), 'Missing site and technical errors');
 $attempts = [];
 sendReports($db, $first+7*86400, static function ($message) use (&$attempts) {
     $attempts[] = $message['id'];
@@ -89,14 +108,14 @@ try {
         && $summary['counts']['captcha_rejected'] === 1
         && $summary['counts']['captcha_legacy_unverified'] === 1, 'Unverified requests, technical fallbacks and blocks are distinct');
     $document = reportDocument($active, $first, 4, false, array_fill_keys(array_keys(SiteLeads\REPORT_SITES), $summary));
-    check($document['send'] && str_contains($document['body'], 'Технические ошибки проверки SmartCaptcha: 3')
-        && str_contains($document['body'], 'Проверка SmartCaptcha не пройдена: 1')
-        && str_contains($document['body'], 'Запросы без полей SmartCaptcha: 1'), 'Fallbacks and unverified requests appear in the report');
+    check($document['send'] && str_contains($document['body'], 'ошибок проверки капчи 3')
+        && str_contains($document['body'], 'не прошли капчу 1')
+        && str_contains($document['body'], 'запросов со старой формы 1'), 'Fallbacks and unverified requests appear in the report');
     $legacyOnly = $healthy;
     $legacyOnly['accepted'] = 1;
     $legacyOnly['counts']['captcha_legacy_unverified'] = 1;
     $document = reportDocument($active, $first, 4, false, array_fill_keys(array_keys(SiteLeads\REPORT_SITES), $legacyOnly));
-    check(!$document['send'] && str_contains($document['body'], 'Запросы без полей SmartCaptcha: 1'),
+    check(!$document['send'] && str_contains($document['body'], 'запросов со старой формы 1'),
         'A resolved legacy request alone keeps the existing conditional schedule');
     $flags = ['telegram_transport'=>'vps', 'delivery_enabled'=>true, 'access_approved'=>true, 'telegram_target'=>str_repeat('a', 64)];
     sql($journal, "INSERT INTO health(stage,ts,code) VALUES('telegram',?,'verified')", [$first]);
@@ -144,15 +163,15 @@ try {
     $render = static fn($row) => reportDocument($from,$to,4,false,array_fill_keys(array_keys(SiteLeads\REPORT_SITES),$row));
     $doc = $render($summary);
     check($doc['send'] && !$summary['attention'] && $summary['technical'] === 2
-        && str_contains($doc['body'],'Связь восстановлена, вмешательство не требуется')
+        && str_contains($doc['body'],'Связь с Telegram снова работает. Неудачных попыток — 2')
         && !str_contains($doc['body'],'незавершённая доставка'), 'Recovered diagnostics');
     $queue->exec("UPDATE lead_relay_state SET health='relay_api_unavailable'");
     $doc = $render(siteSummary($dir,$dir.'/queue.sqlite3',$from,$to,$to+2,$flags));
-    check(str_contains($doc['body'],'Активные проблемы: Telegram') && !str_contains($doc['body'],'Связь восстановлена')
+    check(str_contains($doc['body'],'Telegram — VPS не получил ответ') && !str_contains($doc['body'],'Telegram снова работает')
         && !str_contains($doc['body'],'незавершённая доставка'), 'Live failure without pending jobs');
     $queue->exec("UPDATE lead_deliveries SET state='UNCERTAIN' WHERE channel='mail' AND id='old'");
     $doc = $render(siteSummary($dir,$dir.'/queue.sqlite3',$from,$to,$to+2,$flags));
-    check(str_contains($doc['body'],'Почта — незавершённая доставка') && str_contains($doc['body'],'неопределённый результат 1'), 'Active channel');
+    check(str_contains($doc['body'],'Почта — доставка не подтверждена') && str_contains($doc['body'],'доставка не подтверждена 1'), 'Active channel');
     $retry = new PDO('sqlite::memory:');
     reportingSchema($retry);
     stageReport($retry,$from,$to,$lookup);
@@ -167,6 +186,11 @@ try {
     stageNotices($db, ['dom-u-morya'=>$dir], $active, $first+2);
     stageNotices($db, ['dom-u-morya'=>$dir], $active, $first+3);
     check((int)sql($db, "SELECT COUNT(*) FROM report_mail WHERE category='incident'")->fetchColumn() === 2, 'Incident and recovery staged once');
+    sql($journal, "INSERT INTO notices(ts,site,stage,code) VALUES(?,'dom-u-morya','mail','incident'),(?,'dom-u-morya','mail','recovered')", [$first+4, $first+5]);
+    stageNotices($db, ['dom-u-morya'=>$dir], $active, $first+6);
+    check((int)sql($db, "SELECT COUNT(*) FROM report_mail WHERE category='incident' AND subject LIKE '%Задержка писем%'")->fetchColumn() === 2
+        && (int)sql($db, "SELECT COUNT(*) FROM report_mail WHERE body LIKE '%Проверьте Telegram.%'")->fetchColumn() === 1,
+        'Mail delay is not presented as a form outage');
 } finally {
     unset($queue, $journal);
     foreach (glob($dir.'/*') as $file) unlink($file);

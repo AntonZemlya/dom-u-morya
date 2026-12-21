@@ -18,7 +18,7 @@ from release_core import (DOMAIN, ORIGIN, RUNTIME_FILES, check_plan, canonical, 
                           ensure, pack, regular, sha, verify_package, check_export_go, export_destination, certificate_sha256, validate_id,
                           APPROVED_HTACCESS_SHA256, CATALOG_HTACCESS_SHA256, HTTP_CRITICAL_FILES,
                           http_files, http_profile, ui_path, V2, QA_CHECKS,
-                          SHARED_COMPONENT, SHARED_FILES, validate_qa)
+                          SHARED_COMPONENT, SHARED_FILES, validate_qa, QA_MODES)
 from release_http import ConnectionFailure, HTTPClient, TransportFailure
 from release_transport import BOOTSTRAP
 import url_matrix
@@ -30,6 +30,19 @@ HOST='rehab-profi-jino'
 
 def git(*args):
     return subprocess.check_output(['git',*args],cwd=ROOT,text=True).strip()
+
+
+def verify_candidate(raw, package_sha):
+    """Check the final bytes before any release SSH. Never gate history or rollback."""
+    manifest, files = verify_package(raw, package_sha)
+    html = files.get('public/consent-personal-data.html')
+    php = files.get('public/api/lead-core.php', b'')
+    pins = re.findall(rb"(?m)^[ \t]*const[ \t]+CONSENT_SHA256[ \t]*=[ \t]*'([a-f0-9]{64})';[ \t]*$", php)
+    ensure(html and pins == [sha(html).encode('ascii')],
+           'STOP: compiled consent-personal-data.html does not match the unique CONSENT_SHA256 '
+           'in api/lead-core.php. Restore approved bytes for UI changes or review a legal revision. '
+           'Do not auto-update the pin.')
+    return manifest
 
 
 def build(commit, output):
@@ -61,7 +74,7 @@ def build(commit, output):
                       composer_lock_sha256=sha(regular(source/'composer.lock')),files={n:sha(b) for n,b in sorted(files.items())})
         files['manifest.json']=canonical(manifest);raw=pack(files,{n:0o644 if n.startswith('public/') else 0o600 for n in files})
         ensure(raw==pack(files,{n:0o644 if n.startswith('public/') else 0o600 for n in files}), 'Non-deterministic archive')
-        verify_package(raw,sha(raw))
+        verify_candidate(raw,sha(raw))
         output=output.resolve();output.mkdir(parents=True,exist_ok=True,mode=0o700)
         target=output/(commit+'.tar.gz');target.write_bytes(raw);target.chmod(0o600)
         result = dict(commit=commit,tree=manifest['tree'],sha256=sha(raw),manifest_sha256=digest(manifest),
@@ -323,8 +336,11 @@ def local_qa(commit, output):
     report_path = output/'qa.json'
     if report_path.exists():
         report_path.unlink()
+    # Fail before the browser suite. The independent post-test rebuild still has to match.
+    package = build(commit, output)
+    schema = 'dom-qa/v2'
     runs = {}
-    for mode in ('fast', 'full'):
+    for mode in QA_MODES[schema]:
         subprocess.run(['npm', 'run', 'ci:'+mode], cwd=ROOT, check=True, stdout=sys.stderr)
         source = ROOT/'.test-output/ci'/mode
         evidence = output/mode
@@ -336,11 +352,10 @@ def local_qa(commit, output):
     (output/'worker.log').write_bytes(worker)
     runs['worker'] = worker_evidence(output)
     ensure(git('rev-parse', 'HEAD') == commit, 'Checkout advanced during local QA')
-    package = build(commit, output)
     with tempfile.TemporaryDirectory() as temporary:
         rebuilt = build(commit, Path(temporary))
     manifest, _ = verify_package(regular(Path(package['archive'])), package['sha256'])
-    qa = dict(schema='dom-qa/v1', method='local', commit=commit, tree=package['tree'],
+    qa = dict(schema=schema, method='local', commit=commit, tree=package['tree'],
               package_sha256=package['sha256'], manifest_sha256=package['manifest_sha256'],
               rebuild_sha256=rebuilt['sha256'], runs=runs)
     validate_qa(qa, manifest, package['sha256'])
@@ -353,7 +368,7 @@ def read_qa(path, manifest, package_sha):
     path = Path(path).resolve()
     qa = load(path)
     validate_qa(qa, manifest, package_sha)
-    runs = {mode: ci_evidence(path.parent/mode, mode) for mode in ('fast', 'full')}
+    runs = {mode: ci_evidence(path.parent/mode, mode) for mode in QA_MODES[qa['schema']]}
     runs['worker'] = worker_evidence(path.parent)
     ensure(runs == qa['runs'], 'Local QA report or log SHA mismatch')
     return qa
@@ -395,7 +410,7 @@ def main():
         result=local_qa(a.commit,Path(a.output or ROOT/'.release-output/qa'))
     elif a.group=='release' and a.command in ('smtp-plan', 'smtp-apply'):
         ensure(a.archive and a.sha and a.qa, 'SMTP migration requires --archive --sha --qa')
-        raw=Path(a.archive).read_bytes();manifest,_=verify_package(raw,a.sha)
+        raw=Path(a.archive).read_bytes();manifest=verify_candidate(raw,a.sha)
         ensure(manifest['schema']==V2, 'SMTP migration requires v2 package')
         qa=read_qa(a.qa,manifest,a.sha)
         if a.command=='smtp-plan':
@@ -434,7 +449,7 @@ def main():
             result=remote('smtp-rollback',policy,plan=plan,go=a.go)
     elif a.group=='release' and (a.command in ('preflight','plan','apply') or (a.command=='verify' and not a.plan)):
         ensure(a.archive and a.sha,'--archive and exact --sha required')
-        raw=Path(a.archive).read_bytes();manifest,_=verify_package(raw,a.sha)
+        raw=Path(a.archive).read_bytes();manifest=verify_candidate(raw,a.sha)
         ensure(manifest['schema'] == V2, 'New releases require a v2 manifest')
         # Independently compare package scope to its Git commit's explicit allowlist.
         # Full authority is the clean deterministic rebuild for this exact commit.

@@ -23,7 +23,11 @@ rel() { python3 -B ops/release_manager.py release "$@"; }
 out=.release-output/$(git rev-parse --short HEAD)
 id=release-YYYYMMDD-N
 
-# ci:fast, ci:full и проверка lifecycle на целевом Python/PHP, затем две сборки.
+# Сборка и проверка согласия → ci:full (включает ci:fast) → lifecycle на целевом Python/PHP → повторная сборка.
+# dom-qa/v2 сохраняет полный набор логов и worker. Старые отчёты v1 по-прежнему требуют оба прогона.
+# Сверяем итоговый HTML с CONSENT_SHA256 до публикации. При расхождении из-за оформления
+# верните утверждённые байты. Изменение редакции требует отдельного согласования.
+# Эта проверка не заменяет проверку разрешения на сервере и enabled + ready после выпуска.
 rel qa --commit "$(git rev-parse HEAD)" --output "$out"
 archive=$(jq -er '.archive' "$out/package.json")
 sha=$(jq -er '.sha256' "$out/package.json")
@@ -41,7 +45,7 @@ rel verify --archive "$archive" --sha "$sha" --plan "$out/plan.json" \
 rel status --release-id "$id" --output "$out/receipt.json"
 ```
 
-Успешный `qa` сохраняет два отчёта CI и их логи, версии worker/PHP и SHA-256
+Успешный `qa` сохраняет отчёт ci:full и все его логи, версии worker/PHP и SHA-256
 пакета, manifest, commit и tree. Plan и apply проверяют привязку и SHA логов.
 Для отдельной проверки воспроизводимости можно запустить
 `rel verify --archive "$archive" --sha "$sha"` без `--plan`. Если дерево после

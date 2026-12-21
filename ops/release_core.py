@@ -103,13 +103,17 @@ QA_CHECKS = {
 }
 
 
+# Keep v1 receipts and rollback evidence verifiable. Full includes every fast check.
+QA_MODES = {'dom-qa/v1': ('fast', 'full'), 'dom-qa/v2': ('full',)}
+
+
 def validate_qa(qa, manifest, package_sha):
-    ensure(isinstance(qa, dict) and qa.get('schema') == 'dom-qa/v1' and qa.get('method') == 'local'
+    ensure(isinstance(qa, dict) and qa.get('schema') in QA_MODES and qa.get('method') == 'local'
            and qa.get('commit') == manifest['commit'] and qa.get('tree') == manifest['tree']
            and qa.get('package_sha256') == package_sha and qa.get('manifest_sha256') == digest(manifest)
            and qa.get('rebuild_sha256') == package_sha and isinstance(qa.get('runs'), dict)
-           and set(qa['runs']) == {'fast', 'full', 'worker'}, 'Missing or unbound local QA evidence')
-    for mode in ('fast', 'full'):
+           and set(qa['runs']) == set(QA_MODES[qa['schema']]) | {'worker'}, 'Missing or unbound local QA evidence')
+    for mode in QA_MODES[qa['schema']]:
         run = qa['runs'][mode]
         expected = QA_CHECKS['fast'] | QA_CHECKS[mode]
         ensure(run.get('status') == 'PASS' and checksum(run.get('sha256')) and isinstance(run.get('logs'), dict)

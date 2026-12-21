@@ -51,9 +51,9 @@ def fixture_qa(manifest, package_sha):
     # Synthetic engine input only. The CLI separately requires the real CI reports and logs.
     runs = {mode: dict(status='PASS', sha256='d'*64,
                        logs={name: 'e'*64 for name in core.QA_CHECKS['fast'] | core.QA_CHECKS[mode]})
-            for mode in ('fast', 'full')}
+            for mode in core.QA_MODES['dom-qa/v2']}
     runs['worker'] = dict(status='PASS', python='3.6.fixture', php='8.4.fixture', sha256='f'*64)
-    return dict(schema='dom-qa/v1', method='local', commit=manifest['commit'], tree=manifest['tree'],
+    return dict(schema='dom-qa/v2', method='local', commit=manifest['commit'], tree=manifest['tree'],
                 package_sha256=package_sha, manifest_sha256=core.digest(manifest),
                 rebuild_sha256=package_sha, runs=runs)
 

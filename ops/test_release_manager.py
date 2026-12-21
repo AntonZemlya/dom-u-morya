@@ -108,6 +108,47 @@ class HTTPSFixture:
         return dict(public_allowlist=list(self.public),files={'public/'+n:c.sha(b) for n,b in self.public.items()})
 
 
+class ReleasePreflight(unittest.TestCase):
+    def test_compiled_document_and_unique_current_pin_required(self):
+        html = b'<head></head><main>approved</main>'
+        php = ("const CONSENT_SHA256 = '%s';" % c.sha(html)).encode()
+        previous = php.replace(b'CONSENT_', b'PREVIOUS_CONSENT_')
+        files = {'public/consent-personal-data.html': html, 'public/api/lead-core.php': php + b'\n' + previous}
+        with patch.object(cli, 'verify_package', return_value=({'ok': True}, files)):
+            self.assertTrue(cli.verify_candidate(b'', '')['ok'])
+            for candidate, source in [(html.replace(b'<head>', b'<head><link rel="icon">'), php),
+                                      (html + b'x', php), (None, php), (html, previous),
+                                      (html, php + b'\n' + php), (html, b'')]:
+                files.update({'public/consent-personal-data.html': candidate, 'public/api/lead-core.php': source})
+                with self.assertRaisesRegex(RuntimeError, 'CONSENT_SHA256'):
+                    cli.verify_candidate(b'', '')
+
+    def test_qa_v2_still_requires_each_fast_log_and_worker_and_accepts_v1_history(self):
+        manifest = dict(commit='c'*40, tree='d'*40)
+        h = 'a'*64
+        runs = {m: dict(status='PASS', sha256=h, logs={n:h for n in c.QA_CHECKS['fast'] | c.QA_CHECKS[m]})
+                for m in ('fast', 'full')}
+        runs['worker'] = dict(status='PASS', sha256=h, python='3.6.1', php='8.4.1')
+        qa = dict(manifest, schema='dom-qa/v1', method='local', package_sha256=h, rebuild_sha256=h,
+                  manifest_sha256=c.digest(manifest), runs=runs)
+        c.validate_qa(qa, manifest, h)
+        del runs['fast']
+        with self.assertRaises(RuntimeError):
+            c.validate_qa(qa, manifest, h)
+        qa['schema'] = 'dom-qa/v2'
+        c.validate_qa(qa, manifest, h)
+        for key in ('worker', 'full'):
+            broken = copy.deepcopy(qa)
+            del broken['runs'][key]
+            with self.assertRaises(RuntimeError):
+                c.validate_qa(broken, manifest, h)
+        for check in c.QA_CHECKS['fast']:
+            broken = copy.deepcopy(qa)
+            del broken['runs']['full']['logs'][check]
+            with self.assertRaises(RuntimeError):
+                c.validate_qa(broken, manifest, h)
+
+
 class HTTPRetry(unittest.TestCase):
     def setUp(self):
         self.network=HTTPSFixture()
@@ -847,7 +888,7 @@ class Lifecycle(unittest.TestCase):
         plan['sha256'] = c.digest(plan)
         result = dict(plan=plan, go=c.plan_go(plan))
         with patch.object(sys, 'argv', self.http_cli_args('apply', raw, result)), \
-             patch.object(cli, 'verify_package', return_value=(manifest, {})), \
+             patch.object(cli, 'verify_candidate', return_value=manifest), \
              patch.object(cli, 'read_qa', return_value=plan['qa']), \
              patch.object(cli, 'http_preflight', side_effect=RuntimeError('TLS or DNS unavailable')), \
              patch.object(cli, 'remote') as remote:
@@ -1205,6 +1246,8 @@ class SMTPMigration(unittest.TestCase):
         required = c.CATALOG_RUNTIME_FILES | c.SHARED_FILES | {'index.php'}
         extra = {name: b'fixture unchanged' for name in required if name not in
                  {'index.html', 'script.js', 'api/smtp-manifest.php'}}
+        extra['consent-personal-data.html'] = b'fixture consent'
+        extra['api/lead-core.php'] = ("const CONSENT_SHA256 = '%s';" % c.sha(b'fixture consent')).encode()
         self.verified('smtp-source', extra=extra)
         self.source = self.m.snapshot(self.identity)
         self.shared = {'component': {'fixture': True}}

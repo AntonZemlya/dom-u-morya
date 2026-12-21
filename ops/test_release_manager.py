@@ -108,6 +108,80 @@ class HTTPSFixture:
         return dict(public_allowlist=list(self.public),files={'public/'+n:c.sha(b) for n,b in self.public.items()})
 
 
+class ReleasePreflight(unittest.TestCase):
+    def test_main_and_wrapper_consent(self):
+        main = b'<main><h1>Title</h1><time datetime="2026-12-16">Dec</time><article>Text</article></main>'
+        old = b'<link rel="icon" href="favicon.png">'
+        html = (b'<head>\n<meta charset="utf-8">\n<meta name="robots" content="noindex,follow">\n'
+                + old + b'\n<!-- PERFORMANCE:fonts:start -->\n</head>' + main)
+        pin = c.sha(html)
+        php = ("const CONSENT_VERSION = '2026-12-16';\nconst CONSENT_SHA256 = '%s';\n"
+               "const CONSENT_MAIN_SHA256 = '%s';" % (pin, c.sha(main))).encode()
+        def verify(page):
+            return c.consent_identity({'public/consent-personal-data.html':page,'public/api/lead-core.php':php})
+        changed = html.replace(old, b'<link rel="icon" href="/favicon.svg" type="image/svg+xml" sizes="any">')
+        self.assertEqual(verify(html), ('2026-12-16', pin))
+        self.assertEqual(verify(changed), verify(html))
+        self.assertEqual(verify(changed.replace(b'noindex,follow',b'noindex,nofollow')), verify(html))
+        for bad in (html+main, html.replace(main,b''),html.replace(b'Text',b'New'),
+                    html.replace(b'2026-',b'2027-'),html.replace(b'Title',b'Test'),
+                    html.replace(old,b'<style>main{display:none}</style>'),
+                    html.replace(old,b'<link rel="icon" href="/favicon.png" onload="x()">')):
+            with self.assertRaises(RuntimeError):
+                verify(bad)
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp).resolve()
+            (directory/'config.php').touch()
+            marker = directory/('consent-2026-12-16-'+pin+'.sha256')
+            for invalid in [None, b'wrong', pin.encode()]:
+                if invalid:
+                    marker.write_bytes(invalid)
+                    marker.chmod(0o644 if invalid == pin.encode() else 0o600)
+                with self.assertRaises(RuntimeError):
+                    c.check_consent_approval(directory, verify(html))
+            marker.chmod(0o600)
+            c.check_consent_approval(directory, verify(changed))
+
+    def test_compiled_document_and_unique_current_pin_required(self):
+        html = b'<head></head><main>approved</main>'
+        php = ("const CONSENT_SHA256 = '%s';" % c.sha(html)).encode()
+        previous = php.replace(b'CONSENT_', b'PREVIOUS_CONSENT_')
+        files = {'public/consent-personal-data.html': html, 'public/api/lead-core.php': php + b'\n' + previous}
+        with patch.object(cli, 'verify_package', return_value=({'ok': True}, files)):
+            self.assertTrue(cli.verify_candidate(b'', '')['ok'])
+            for candidate, source in [(html.replace(b'<head>', b'<head><link rel="icon">'), php),
+                                      (html + b'x', php), (None, php), (html, previous),
+                                      (html, php + b'\n' + php), (html, b'')]:
+                files.update({'public/consent-personal-data.html': candidate, 'public/api/lead-core.php': source})
+                with self.assertRaisesRegex(RuntimeError, 'CONSENT_SHA256'):
+                    cli.verify_candidate(b'', '')
+
+    def test_qa_v2_still_requires_each_fast_log_and_worker_and_accepts_v1_history(self):
+        manifest = dict(commit='c'*40, tree='d'*40)
+        h = 'a'*64
+        runs = {m: dict(status='PASS', sha256=h, logs={n:h for n in c.QA_CHECKS['fast'] | c.QA_CHECKS[m]})
+                for m in ('fast', 'full')}
+        runs['worker'] = dict(status='PASS', sha256=h, python='3.6.1', php='8.4.1')
+        qa = dict(manifest, schema='dom-qa/v1', method='local', package_sha256=h, rebuild_sha256=h,
+                  manifest_sha256=c.digest(manifest), runs=runs)
+        c.validate_qa(qa, manifest, h)
+        del runs['fast']
+        with self.assertRaises(RuntimeError):
+            c.validate_qa(qa, manifest, h)
+        qa['schema'] = 'dom-qa/v2'
+        c.validate_qa(qa, manifest, h)
+        for key in ('worker', 'full'):
+            broken = copy.deepcopy(qa)
+            del broken['runs'][key]
+            with self.assertRaises(RuntimeError):
+                c.validate_qa(broken, manifest, h)
+        for check in c.QA_CHECKS['fast']:
+            broken = copy.deepcopy(qa)
+            del broken['runs']['full']['logs'][check]
+            with self.assertRaises(RuntimeError):
+                c.validate_qa(broken, manifest, h)
+
+
 class HTTPRetry(unittest.TestCase):
     def setUp(self):
         self.network=HTTPSFixture()
@@ -847,7 +921,7 @@ class Lifecycle(unittest.TestCase):
         plan['sha256'] = c.digest(plan)
         result = dict(plan=plan, go=c.plan_go(plan))
         with patch.object(sys, 'argv', self.http_cli_args('apply', raw, result)), \
-             patch.object(cli, 'verify_package', return_value=(manifest, {})), \
+             patch.object(cli, 'verify_candidate', return_value=manifest), \
              patch.object(cli, 'read_qa', return_value=plan['qa']), \
              patch.object(cli, 'http_preflight', side_effect=RuntimeError('TLS or DNS unavailable')), \
              patch.object(cli, 'remote') as remote:
@@ -936,6 +1010,8 @@ class Lifecycle(unittest.TestCase):
         self.assertEqual(c.http_profile(next_review['plan']), 'compact')
         with patch.object(time, 'time', return_value=time.time() + c.HTTP_BASELINE_SECONDS + 1):
             self.assertEqual(c.http_profile(self.m.plan('stale-ui', next_manifest, c.sha(next_raw), len(next_raw))['plan']), 'full')
+        _, _, icons = self.plan('ui-icons', extra={**presentation, 'favicon.svg': b'icon'})
+        self.assertEqual(c.http_profile(icons['plan']), 'compact')
         (_, _, php_review) = self.plan('route-change', extra={**presentation, 'index.php': b'changed handler'})
         self.assertEqual(c.http_profile(php_review['plan']), 'full')
         (self.doc/'assets/img-0.webp').write_bytes(b'outside drift')
@@ -1205,6 +1281,8 @@ class SMTPMigration(unittest.TestCase):
         required = c.CATALOG_RUNTIME_FILES | c.SHARED_FILES | {'index.php'}
         extra = {name: b'fixture unchanged' for name in required if name not in
                  {'index.html', 'script.js', 'api/smtp-manifest.php'}}
+        extra['consent-personal-data.html'] = b'fixture consent'
+        extra['api/lead-core.php'] = ("const CONSENT_SHA256 = '%s';" % c.sha(b'fixture consent')).encode()
         self.verified('smtp-source', extra=extra)
         self.source = self.m.snapshot(self.identity)
         self.shared = {'component': {'fixture': True}}

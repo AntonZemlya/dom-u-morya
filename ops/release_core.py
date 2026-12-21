@@ -52,7 +52,7 @@ PUBLIC_ROOT_FILES = {
 }
 PUBLIC_ASSET = re.compile(
     r'(?:assets|plans)/(?:[a-zA-Z0-9_+.-]+/)*[a-zA-Z0-9_+.-]+\.(?:avif|css|gif|ico|jpe?g|js|pdf|png|svg|ttf|webp|woff2|txt|LICENSE)'
-    r'|favicon(?:-[0-9]+x[0-9]+)?\.(?:ico|png)|apple-touch-icon\.png'
+    r'|favicon(?:-[0-9]+x[0-9]+)?\.(?:ico|png)|favicon\.svg|apple-touch-icon\.png'
 )
 RUN_FILES = {'receipt.json','package.tar.gz','manifest.json','plan.json','backup.tar.gz','backup.json'}
 BACKED_UP_PHASES = {'backed_up','publishing','awaiting_http_verify','verified',
@@ -64,7 +64,7 @@ HTTP_BASELINE_SECONDS = 7 * 86400
 HTTP_CRITICAL_FILES = ('index.html', 'privacy.html', 'consent-personal-data.html', 'consent-analytics.html')
 UI_PATH = re.compile(
     r'assets/(?:[a-zA-Z0-9_-]+/)*[a-zA-Z0-9_-]+\.(?:avif|css|gif|ico|jpe?g|png|svg|ttf|webp|woff2)'
-    r'|favicon(?:-[0-9]+x[0-9]+)?\.(?:ico|png)|apple-touch-icon\.png'
+    r'|favicon(?:-[0-9]+x[0-9]+)?\.(?:ico|png)|favicon\.svg|apple-touch-icon\.png'
 )
 
 

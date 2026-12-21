@@ -10,7 +10,7 @@ export const RELEASE_FILES = Object.freeze([
   'api/lead.php', 'api/lead-core.php', 'api/form-status.php',
   'api/lead-smtp.php', 'api/lead-delivery.php', 'api/lead-risk.php', 'api/lead-operations.php', 'api/lead-relay.php', 'api/lead-relay-rpc.php', 'api/lead-worker.php', 'api/lead-nightly.php', 'api/lead-report.php', 'api/lead-reporting.php', 'lead-captcha.js', 'api/smtp-manifest.php', 'api/lead-catalog.php',
   'privacy.html', 'consent-personal-data.html', 'index.html', 'styles.css', 'script.js', 'content-model.js', 'favicon.png',
-  'favicon.ico', 'favicon-16x16.png', 'favicon-32x32.png', 'apple-touch-icon.png',
+  'favicon.ico', 'favicon.svg', 'favicon-16x16.png', 'favicon-32x32.png', 'apple-touch-icon.png',
   ...CONTENT_FILES, ...PREVIEW_FILES,
   ...Object.values(performanceImages).flat().map(image=>image.src),
   'assets/og-project.jpg', 'assets/architecture.webp', 'assets/cta.webp',

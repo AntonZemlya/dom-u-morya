@@ -56,6 +56,19 @@ const allowedPaths=new Set(metricaPaths);
 // Neutral lower-case campaign slugs; no clinic dictionary. Syntax cannot prove provenance.
 function campaignLabel(value){return value.length<=96 && /^[a-z][a-z0-9_-]*$/.test(value)
  && !/[0-9]{10,}/.test(value) && !/(?:private|sentinel|token|password|secret|email|phone|firstname|lastname)/i.test(value);}
+function directTerm(raw){
+ // Accept UTF-8 only for keywords. A literal + is an operator only before a word.
+ let term;
+ try{term=decodeURIComponent(raw.replace(/\+/g,' '));}catch{return null;}
+ term=term.replace(/(^| )\+(?=\p{L})/gu,'$1');
+ if(term===''||term==='---autotargeting')return term;
+ if(!/^[\p{L}\p{N}][\p{L}\p{N}_. -]{0,79}$/u.test(term)
+    || /(?:private|sentinel|token|password|secret|email|phone|firstname|lastname)/i.test(term)
+    || /\d{10}/.test(term.replace(/[_. -]/g,'')))return null;
+ return term;
+}
+// Direct IDs are strings. Do not relax the digit limit for generic labels.
+const directContent=/^g[1-9]\d{0,19}_a[1-9]\d{0,19}_r\d{1,10}$/;
 function clickId(key,value){
  // Provider IDs are opaque; reject free text, phone-sized numbers and encoded data.
  // This validates the transport shape, not the provenance of a purported ad click.
@@ -95,23 +108,34 @@ export function safePage(location,origin,context){
  const search=location.search||'';
  if(search.length>1024)return null;
  const seen=new Set();
+ let keyword;
  if(search){
   // Require the actual vendor-visible bytes to match the accepted representation:
   // URLSearchParams alone would quietly repair malformed escapes, duplicates, '+', etc.
   if(!/^\?[^?#]+$/.test(search))return null;
   for(const pair of search.slice(1).split('&')){
+   if(pair.startsWith('utm_term=')){
+    if(seen.has('utm_term'))return null;
+    seen.add('utm_term');
+    keyword=directTerm(pair.slice('utm_term='.length));
+    if(keyword===null)return null;
+    continue;
+   }
    const match=/^([a-z_]+)=([A-Za-z0-9_.:/-]+)$/.exec(pair);
    if(!match||seen.has(match[1]))return null;
    const [,key,value]=match;seen.add(key);
    if(clickKeys.has(key)){if(!clickId(key,value))return null;}
    else if(key==='utm_source'){if(!campaignLabel(value))return null;}
    else if(key==='utm_medium'){if(!campaignLabel(value))return null;}
-   else if(['utm_campaign','utm_content','utm_term'].includes(key)){if(!campaignLabel(value))return null;}
+   else if(key==='utm_campaign'){if(!campaignLabel(value))return null;}
+   else if(key==='utm_content'){if(!campaignLabel(value)&&!directContent.test(value))return null;}
    else if(key==='utm_referrer'){const url=value.includes('://')?value:'https://'+value+'/';if(safeReferrer(url,origin)!==url)return null;}
    else return null;
   }
  }
- return {url:new URL(path+search,origin).href,title:'ЖК «Дом у моря»',referer};
+ const target=new URL(path+search,origin);
+ if(keyword!==undefined&&target.searchParams.get('utm_term')!==keyword)target.searchParams.set('utm_term',keyword);
+ return {url:target.href,title:'ЖК «Дом у моря»',referer};
 }
 
 export function createAnalyticsLifecycle({config:c,host,controller,adapter,evidence,page}){

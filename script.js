@@ -1,5 +1,14 @@
 "use strict";
 
+// Переход по входящей ссылке не должен прокручивать всю страницу от обложки.
+// Начальную позицию выбирает браузер. После загрузки обычные переходы снова плавные.
+if (['#plans','#pricing','#calculator','#location','#progress','#contact'].includes(location.hash)) {
+  document.documentElement.style.scrollBehavior = 'auto';
+  window.addEventListener('load', () => requestAnimationFrame(() => {
+    document.documentElement.style.removeProperty('scroll-behavior');
+  }), {once:true});
+}
+
 /* ---------- static data ---------- */
 const SITE_DATA = JSON.parse(document.getElementById('site-data').textContent);
 const CATALOG_VERSION = SITE_DATA.catalog_version

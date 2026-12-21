@@ -14,6 +14,8 @@ function protection(): array {
 }
 
 const CONSENT_VERSION = '2026-12-16';
+// Receipts and the private approval refer to the original approved edition.
+const CONSENT_MAIN_SHA256 = 'f956b794910c24f1768a567cb8acfc681ba0c18e3b515ad264bb5c6e3ceb3f62';
 const CONSENT_SHA256 = '52af4d95dbb64e2e19b76eb51adb0c002daa1e8e8ccc921fc588e03415d6853e';
 const PREVIOUS_CONSENT_VERSION = '2026-10-31';
 const PREVIOUS_CONSENT_SHA256 = 'da6f6c8f70d810d174bcd3ce473ba9051efd2e5669ce3dd5f9406219df39a959';
@@ -30,6 +32,14 @@ final class Rejection extends \RuntimeException {
 function reject(int $status, string $reason): never { throw new Rejection($status, $reason); }
 function localTest(): bool { return in_array(PHP_SAPI, ['cli', 'cli-server'], true); }
 
+// The heading and edition are outside <article>. Bind the entire unique <main>.
+function consentContentMatches(string $html): bool {
+    return preg_match_all('~<main\\b~i', $html) === 1
+        && preg_match_all('~</main\\s*>~i', $html) === 1
+        && preg_match('~<main\\b.*?</main>~s', $html, $match) === 1
+        && hash('sha256', $match[0]) === CONSENT_MAIN_SHA256;
+}
+
 function config(): array {
     $path = dirname(__DIR__, 3) . '/.dom-u-morya/config.php';
     if (localTest() && getenv('LEAD_CONFIG')) $path = getenv('LEAD_CONFIG');
@@ -40,12 +50,15 @@ function config(): array {
     if (!$real || str_starts_with($real, $root . DIRECTORY_SEPARATOR)) return [];
     $value = require $real;
     if (!is_array($value)) return [];
-    // Version- and file-specific authorization keeps the previous release independently usable.
+    // Only the isolated CLI fixtures can supply the approval in their test config.
+    if (!localTest() || !getenv('LEAD_CONFIG')) unset($value['LEGAL_APPROVED']);
+    $document = dirname(__DIR__).'/consent-personal-data.html';
     $approval = dirname($real).'/consent-'.CONSENT_VERSION.'-'.CONSENT_SHA256.'.sha256';
     if (is_file($approval) && !is_link($approval) && (fileperms($approval) & 0777) === 0600
         && fileowner($approval) === fileowner($real)
         && trim((string)file_get_contents($approval)) === CONSENT_SHA256
-        && hash_file('sha256', dirname(__DIR__).'/consent-personal-data.html') === CONSENT_SHA256) {
+        && is_file($document) && !is_link($document)
+        && consentContentMatches((string)file_get_contents($document))) {
         $value['LEGAL_APPROVED'] = CONSENT_VERSION;
     }
     return $value;

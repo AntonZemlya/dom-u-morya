@@ -109,6 +109,39 @@ class HTTPSFixture:
 
 
 class ReleasePreflight(unittest.TestCase):
+    def test_main_and_wrapper_consent(self):
+        main = b'<main><h1>Title</h1><time datetime="2026-12-16">Dec</time><article>Text</article></main>'
+        old = b'<link rel="icon" href="favicon.png">'
+        html = (b'<head>\n<meta charset="utf-8">\n<meta name="robots" content="noindex,follow">\n'
+                + old + b'\n<!-- PERFORMANCE:fonts:start -->\n</head>' + main)
+        pin = c.sha(html)
+        php = ("const CONSENT_VERSION = '2026-12-16';\nconst CONSENT_SHA256 = '%s';\n"
+               "const CONSENT_MAIN_SHA256 = '%s';" % (pin, c.sha(main))).encode()
+        def verify(page):
+            return c.consent_identity({'public/consent-personal-data.html':page,'public/api/lead-core.php':php})
+        changed = html.replace(old, b'<link rel="icon" href="/favicon.svg" type="image/svg+xml" sizes="any">')
+        self.assertEqual(verify(html), ('2026-12-16', pin))
+        self.assertEqual(verify(changed), verify(html))
+        self.assertEqual(verify(changed.replace(b'noindex,follow',b'noindex,nofollow')), verify(html))
+        for bad in (html+main, html.replace(main,b''),html.replace(b'Text',b'New'),
+                    html.replace(b'2026-',b'2027-'),html.replace(b'Title',b'Test'),
+                    html.replace(old,b'<style>main{display:none}</style>'),
+                    html.replace(old,b'<link rel="icon" href="/favicon.png" onload="x()">')):
+            with self.assertRaises(RuntimeError):
+                verify(bad)
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp).resolve()
+            (directory/'config.php').touch()
+            marker = directory/('consent-2026-12-16-'+pin+'.sha256')
+            for invalid in [None, b'wrong', pin.encode()]:
+                if invalid:
+                    marker.write_bytes(invalid)
+                    marker.chmod(0o644 if invalid == pin.encode() else 0o600)
+                with self.assertRaises(RuntimeError):
+                    c.check_consent_approval(directory, verify(html))
+            marker.chmod(0o600)
+            c.check_consent_approval(directory, verify(changed))
+
     def test_compiled_document_and_unique_current_pin_required(self):
         html = b'<head></head><main>approved</main>'
         php = ("const CONSENT_SHA256 = '%s';" % c.sha(html)).encode()
@@ -977,6 +1010,8 @@ class Lifecycle(unittest.TestCase):
         self.assertEqual(c.http_profile(next_review['plan']), 'compact')
         with patch.object(time, 'time', return_value=time.time() + c.HTTP_BASELINE_SECONDS + 1):
             self.assertEqual(c.http_profile(self.m.plan('stale-ui', next_manifest, c.sha(next_raw), len(next_raw))['plan']), 'full')
+        _, _, icons = self.plan('ui-icons', extra={**presentation, 'favicon.svg': b'icon'})
+        self.assertEqual(c.http_profile(icons['plan']), 'compact')
         (_, _, php_review) = self.plan('route-change', extra={**presentation, 'index.php': b'changed handler'})
         self.assertEqual(c.http_profile(php_review['plan']), 'full')
         (self.doc/'assets/img-0.webp').write_bytes(b'outside drift')

@@ -18,7 +18,7 @@ from release_core import (DOMAIN, ORIGIN, RUNTIME_FILES, check_plan, canonical, 
                           ensure, pack, regular, sha, verify_package, check_export_go, export_destination, certificate_sha256, validate_id,
                           APPROVED_HTACCESS_SHA256, CATALOG_HTACCESS_SHA256, HTTP_CRITICAL_FILES,
                           http_files, http_profile, ui_path, V2, QA_CHECKS,
-                          SHARED_COMPONENT, SHARED_FILES, validate_qa, QA_MODES)
+                          SHARED_COMPONENT, SHARED_FILES, validate_qa, QA_MODES, consent_identity)
 from release_http import ConnectionFailure, HTTPClient, TransportFailure
 from release_transport import BOOTSTRAP
 import url_matrix
@@ -35,13 +35,7 @@ def git(*args):
 def verify_candidate(raw, package_sha):
     """Check the final bytes before any release SSH. Never gate history or rollback."""
     manifest, files = verify_package(raw, package_sha)
-    html = files.get('public/consent-personal-data.html')
-    php = files.get('public/api/lead-core.php', b'')
-    pins = re.findall(rb"(?m)^[ \t]*const[ \t]+CONSENT_SHA256[ \t]*=[ \t]*'([a-f0-9]{64})';[ \t]*$", php)
-    ensure(html and pins == [sha(html).encode('ascii')],
-           'STOP: compiled consent-personal-data.html does not match the unique CONSENT_SHA256 '
-           'in api/lead-core.php. Restore approved bytes for UI changes or review a legal revision. '
-           'Do not auto-update the pin.')
+    consent_identity(files)
     return manifest
 
 

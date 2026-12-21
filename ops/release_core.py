@@ -125,6 +125,63 @@ def validate_qa(qa, manifest, package_sha):
            'Missing target Python 3.6 / PHP 8.4 lifecycle evidence')
 
 
+ROOT_ICONS = {'favicon.ico', 'favicon.svg', 'favicon.png', 'favicon-16x16.png',
+              'favicon-32x32.png', 'apple-touch-icon.png'}
+# Only inert, local icon links and robots directives can vary in an approved wrapper.
+# Preserve every byte of scripts, styles, external links, body and the legal text.
+ICON_LINE = re.compile(rb'<link rel="(?:icon|apple-touch-icon)" href="/?(?:favicon(?:-16x16|-32x32)?\.(?:ico|png|svg)|apple-touch-icon\.png)"(?: (?:type="image/(?:x-icon|png|svg\+xml|vnd\.microsoft\.icon)"|sizes="(?:any|[0-9x ]+)"))*>')
+ROBOTS_LINE = re.compile(rb'<meta name="robots" content="(?:noindex|noindex,follow|noindex,nofollow)">')
+
+
+def edition_bytes(html):
+    head, sep, body = html.partition(b'</head>')
+    ensure(sep and html.count(b'<head>') == html.count(sep) == 1, 'Invalid consent head')
+    lines = []
+    after_icon = False
+    for line in head.split(b'\n'):
+        if ICON_LINE.fullmatch(line):
+            after_icon = True
+            continue
+        if not (after_icon and not line) and not ROBOTS_LINE.fullmatch(line):
+            lines.append(line)
+        after_icon = False
+    # Reconstitute the immutable signed edition, never issue a new approval.
+    lines.insert(lines.index(b'<meta charset="utf-8">') + 1, b'<meta name="robots" content="noindex,follow">')
+    lines.insert(lines.index(b'<!-- PERFORMANCE:fonts:start -->'), b'<link rel="icon" href="favicon.png">')
+    return b'\n'.join(lines) + sep + body
+
+
+def consent_identity(files):
+    html = files.get('public/consent-personal-data.html')
+    php = files.get('public/api/lead-core.php', b'')
+    pins = re.findall(rb"(?m)^[ \t]*const[ \t]+CONSENT_SHA256[ \t]*=[ \t]*'([a-f0-9]{64})';[ \t]*$", php)
+    ensure(html and len(pins) == 1, 'Missing document or unique CONSENT_SHA256')
+    if b'CONSENT_MAIN_SHA256' not in php:
+        ensure(pins == [sha(html).encode()], 'Legacy document differs from CONSENT_SHA256')
+        return None
+    content = re.findall(rb"(?m)^const CONSENT_MAIN_SHA256 = '([a-f0-9]{64})';$", php)
+    versions = re.findall(rb"(?m)^const CONSENT_VERSION = '(\d{4}-\d{2}-\d{2})';$", php)
+    main = re.search(rb'<main\b.*?</main>', html, re.S)
+    ensure(main and len(re.findall(rb'<main\b', html, re.I)) == len(re.findall(rb'</main\s*>', html, re.I)) == 1
+           and content == [sha(main.group()).encode()] and len(versions) == 1
+           and re.findall(rb'<time datetime="([^"]+)">', main.group()) == versions,
+           'STOP: consent text, title or edition differs from CONSENT_MAIN_SHA256')
+    try:
+        approved = sha(html).encode() if sha(html).encode() == pins[0] else sha(edition_bytes(html)).encode()
+    except ValueError:
+        raise RuntimeError('Unexpected consent template')
+    ensure(approved == pins[0], 'STOP: consent wrapper changed outside permitted metadata (CONSENT_SHA256)')
+    return versions[0].decode(), pins[0].decode()
+
+
+def check_consent_approval(private, identity):
+    version, pin = identity
+    path = private / ('consent-' + version + '-' + pin + '.sha256')
+    ensure(path.is_file() and not path.is_symlink() and stat.S_IMODE(path.stat().st_mode) == 0o600
+           and path.stat().st_uid == (private/'config.php').stat().st_uid
+           and regular(path).strip() == pin.encode(), 'Missing or invalid private consent approval before publish')
+
+
 def ui_path(name):
     # privacy/privacy.js manages consent and analytics activation.
     return (name in HTTP_CRITICAL_FILES or name in ('styles.css', 'content-model.js', 'privacy/privacy.css')
@@ -698,7 +755,7 @@ class Manager:
             return dict(profile='full', reason='registered_shared_component_revision')
         if migration or not changes or any(
             not ui_path(change['path']) or change['action'] == 'delete'
-            or (change['action'] == 'add' and
+            or (change['action'] == 'add' and change['path'] not in ROOT_ICONS and
                 (not change['path'].startswith('assets/')
                  or str(PurePosixPath(change['path']).parent) not in baseline['directories']))
             for change in changes
@@ -1000,6 +1057,8 @@ class Manager:
                 fresh_plan = {k: v for k, v in fresh_plan.items() if k not in new_fields | {'sha256'}}
                 fresh_plan['sha256'] = digest(fresh_plan)
             ensure(fresh_plan == plan and fresh['capacity']['ready'], 'Drift or insufficient capacity: create a fresh plan')
+            if manifest['schema'] == V2 and b'CONSENT_MAIN_SHA256' in files['public/api/lead-core.php']:
+                check_consent_approval(self.private, consent_identity(files))
             run=self.run(plan['release_id'])
             r=self.prepare_run(run, plan, manifest, raw, go)
             ensure(self.snapshot(manifest['runtime_identity'])==plan['snapshot'],'Production drift before publication')

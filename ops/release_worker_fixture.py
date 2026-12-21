@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import platform
+import re
 import subprocess
 import sys
 import tempfile
@@ -76,6 +77,12 @@ def run(home, php, output=None):
     manager = core.Manager(home, POLICY)
     public = {n: (ROOT/n).read_bytes() for n in
               core.CATALOG_RUNTIME_FILES | set(core.HTTP_CRITICAL_FILES) | {'.htaccess', 'api/smtp-manifest.php'} | core.SHARED_FILES}
+    # This isolated fixture uses source HTML without the generated production SEO block.
+    # Give the fixture its own matching edition and private approval, never modify the checkout.
+    fixture_pin = core.sha(public['consent-personal-data.html'])
+    public['api/lead-core.php'] = re.sub(
+        rb"(?m)^const CONSENT_SHA256 = '[0-9a-f]{64}';",
+        ("const CONSENT_SHA256 = '%s';" % fixture_pin).encode(), public['api/lead-core.php'])
     current = dict(public, **{'index.html': b'legacy index'})
     runtime = {name: b'fixture' for name in core.RUNTIME_FILES if name != 'manifest.json'}
     runtime_id = core.sha(json.dumps({n: core.sha(b) for n, b in runtime.items()}, separators=(',', ':')).encode())
@@ -184,6 +191,10 @@ def run(home, php, output=None):
     _, _, review = candidate_plan('static-text', candidate)
     with manager.file_lock(rpm/'sync.lock', create=False, busy='fixture'):
         expect_stop('Concurrent catalog publication', lambda: apply(packed, review))
+    expect_stop('private consent approval', lambda: apply(packed, review))
+    assert request('status', release_id='static-text')['phase'] == 'not_reserved'
+    version, pin = core.consent_identity({'public/' + k: v for k,v in current.items()})
+    core.atomic(manager.private/('consent-' + version + '-' + pin + '.sha256'), pin.encode())
     apply(packed, review)
     php_catalog(active, 200)
     expect_stop('already reserved', lambda: apply(packed, review))

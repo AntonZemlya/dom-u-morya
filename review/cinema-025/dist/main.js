@@ -286,8 +286,12 @@ function pricing(){
  <label for="own">Собственные средства</label><div class="unit"><input id="own" type="text" class="rubles" autocomplete="off" inputmode="numeric" value="${rubles(x.cash)}"><span>₽</span></div>
  <input id="contribution" aria-label="Собственные средства" type="range" min="0" max="${x.cost-1}" step="1" style="--pct:${100*x.cash/(x.cost-1)}%" value="${x.cash}">
  <div class="cashline"><span id="cashsum">${money(x.cash+x.mat)} · ${Math.round(1000*(x.cash+x.mat)/x.cost)/10}%</span>${btn('autofill','Подобрать взнос','line')}</div>
- <label class="check"><input type="checkbox" id="enablecapital" ${capOpen?'checked':''}> Использовать материнский капитал</label>
- ${capOpen?'<label for="capital">Маткапитал в составе взноса</label><div class="unit"><input id="capital" class="rubles" autocomplete="off" type="text" inputmode="numeric" value="'+rubles(capital||'')+'"><span>₽</span></div><small>Укажите доступный остаток. Использование средств согласуйте с банком и Социальным фондом.</small>':''}
+ <label class="capitalSwitch" for="enablecapital">
+  <input type="checkbox" role="switch" id="enablecapital" aria-controls="capitalFields" ${capOpen?'checked':''}>
+  <svg aria-hidden="true" viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round"><path d="M23 12V9H6a2 2 0 0 1-.5-4L19 2v7M4 7v15q0 2 2 2h17v-6"/><path d="M25 12h-6a3 3 0 0 0 0 6h6zM19.5 15h.5"/></svg>
+  <span>Использовать маткапитал</span><i aria-hidden="true"></i>
+ </label>
+ <div id="capitalFields" ${capOpen?'':'hidden'}><label for="capital">Маткапитал в составе взноса</label><div class="unit"><input id="capital" class="rubles" autocomplete="off" type="text" inputmode="numeric" value="${rubles(capital||'')}"><span>₽</span></div><small>Укажите доступный остаток. Использование средств согласуйте с банком и Социальным фондом.</small></div>
  <div class="terms"><div><label for="rate">Ставка в год</label><div class="unit"><input id="rate" type="number" min="0" max="50" step=".01" inputmode="decimal" value="${rate}"><span>%</span></div>
  <div class="presets">${[2,6,10,15].map(t=>btn('rateChoice',t+'%',rate===t?'on':'',t)).join('')}</div></div>
  <div><label for="years">Срок кредита</label><div class="unit"><input id="years" type="number" min="1" max="30" inputmode="numeric" value="${years}"><span id="yearunit">${pluralYears(years)}</span></div>
@@ -703,7 +707,12 @@ document.addEventListener('change',e=>{
  case 'level':exactFloor=+x;updateList();break
  case 'seaview':seaOnly=+x;updateList();break
  case 'sort':sorted=x;updateList();break
- case 'enablecapital':capOpen=checked;if(!capOpen)capital=0;repaint('pricing');break
+ case 'enablecapital':
+  capOpen=checked
+  $('#capitalFields').hidden=!checked
+  if(!checked){capital=0;$('#capital').value=''}
+  refreshMath()
+  break
  }
 })
 dlg.addEventListener('click',e=>{if(e.target===dlg&&e.clientX<dlg.getBoundingClientRect().left)dlg.close()})

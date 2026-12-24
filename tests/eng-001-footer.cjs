@@ -12,8 +12,8 @@ const {root,server,browser,stable}=require('./helpers.cjs')
      if(await p.isVisible('#cookie-decline'))await p.click('#cookie-decline')
      const footer=p.locator('footer')
      const text=await footer.textContent()
-     for(const part of ['Агентство недвижимости «Яра»','Застройщик ЖК — ГК «Садовое кольцо».','Информация не является публичной офертой'])assert.ok(text.includes(part),part)
-     assert.doesNotMatch(text,/Саврасова|ОГРНИП|ИНН/)
+     for(const part of ['© 2026 ЖК «Дом у моря»','Информация не является публичной офертой'])assert.ok(text.includes(part),part)
+     assert.doesNotMatch(text,/Агентство недвижимости|Застройщик ЖК|Саврасова|ОГРНИП|ИНН/)
      for(const selector of ['a[href="tel:+79529568875"]','a[href="mailto:info@anyara.ru"]','a[href="privacy.html"]','[data-privacy-settings]']){
        const el=footer.locator(selector)
        assert.equal(await el.count(),1)
@@ -33,5 +33,37 @@ const {root,server,browser,stable}=require('./helpers.cjs')
    }
    console.log('PASS footer and legal details',width);await p.close()
  }
+ // Run without stable(), which disables the very animations under test.
+ for(const width of [390,820,1440,1920,3440,5120]){
+   const p=await b.newPage({viewport:{width,height:960},reducedMotion:'no-preference'})
+   p.setDefaultTimeout(3400)
+   await p.route('**/*',r=>r.request().url().startsWith(site.url)?r.continue():r.abort())
+   await p.goto(site.url+'/');if(await p.isVisible('#cookie-decline'))await p.click('#cookie-decline')
+   await p.evaluate(()=>window.scrollTo({top:980,behavior:'instant'}));await p.waitForFunction(()=>window.scrollY>900)
+   await p.evaluate(()=>Promise.all(document.querySelector('header').getAnimations({subtree:true}).filter(a=>a instanceof CSSTransition).map(a=>a.finished.catch(()=>{}))))
+   const gaps=await p.evaluate(()=>{let h=document.querySelector('header').getBoundingClientRect(),l=document.querySelector('header .brand').getBoundingClientRect();return [l.top-h.top,h.bottom-l.bottom,document.documentElement.scrollWidth]})
+   console.log("Header clearance",width,gaps)
+   assert.equal(gaps[2],width);assert.ok(Math.min(...gaps.slice(0,2))>=9)
+   if([390,1920].includes(width)){
+   for(const selector of ['header .menu','header [data-do=lead]','[data-do=compare]','[data-privacy-settings]']){
+   const btn=p.locator(selector).first()
+   await btn.click()
+   const x=p.locator('dialog[open] :is(button.close,button.privacy-close)')
+   await x.waitFor()
+   const styles=await x.evaluate(el=>[getComputedStyle(el).outlineStyle,...['circle','path'].map(t=>getComputedStyle(el.querySelector(t)).animationName)])
+
+   assert.deepEqual(styles,['none','seaOrbit','drawSeaX'])
+   await p.keyboard.press('Escape');await x.waitFor({state:'hidden'})
+   assert.equal(await btn.evaluate(e=>getComputedStyle(e).outlineStyle),'none')
+   await btn.click();await x.click();await x.waitFor({state:'hidden'})
+   assert.equal(await btn.evaluate(e=>getComputedStyle(e).outlineStyle),'none')
+   }
+   await p.click('[data-do=dest][data-id="1"]')
+   assert.equal(await p.evaluate(()=>getComputedStyle(document.activeElement).outlineStyle),'none')
+   await p.keyboard.press('Tab');assert.notEqual(await p.evaluate(()=>getComputedStyle(document.activeElement).outlineStyle),'none')
+   }
+   await p.close()
+   }
+
  }finally{await b.close();await site.close()}
 })().catch(e=>{console.error(e);process.exitCode=1})

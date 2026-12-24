@@ -27,7 +27,7 @@ banner.innerHTML=`${analyticsCopy("privacy-banner-title")}
 document.body.append(banner);
 const settings=document.createElement('dialog');settings.id='privacy-settings';settings.className='privacy-settings privacy-card';settings.setAttribute('data-simple-overlay','');settings.setAttribute('aria-labelledby','privacy-title');
 settings.innerHTML=`
- <button type="button" class="privacy-close" aria-label="Закрыть настройки аналитики">×</button>
+ <button type="button" class="privacy-close" aria-label="Закрыть настройки аналитики"><svg aria-hidden="true" viewBox="0 0 44 44" fill="none" stroke-linecap="round"><circle cx="22" cy="22" r="20" stroke="#efcf90" stroke-dasharray="31 31.832" stroke-width="1.25"/><path d="M15.5 15.5L28.5 28.5"/><path d="M28.5 15.5L15.5 28.5"/></svg></button>
  ${analyticsCopy("privacy-title",true)}
  <div class="privacy-actions">
   <button type="button" class="privacy-action" data-privacy-save>Разрешить</button>
@@ -106,3 +106,11 @@ addEventListener('pageshow',()=>{controller.refresh();});
 document.addEventListener('visibilitychange',()=>{controller.refresh();});
 // Expiry timer, foreground refresh and every emission all fail closed. No timer implies acceptance.
 sync();
+
+
+// Pointer activation and Escape restore focus without painting a keyboard ring.
+document.addEventListener('pointerdown',()=>document.documentElement.removeAttribute('data-key-nav'),true)
+document.addEventListener('keydown',e=>{
+ if(e.key==='Escape'||e.key==='Tab'||e.key.startsWith('Arrow'))
+  document.documentElement.toggleAttribute('data-key-nav',e.key!=='Escape')
+},true)

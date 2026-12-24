@@ -789,7 +789,7 @@ function list(){return flats.filter(f=>(!favoritesOnly||likes.has(f.number))&&(f
 
 function results(){let a=list();return `<div class="count">Найдено · ${a.length} ${btn('reset','Сбросить фильтры','line')}</div><div class="cards">${a.slice(0,size).map(card).join('')||`<p>${favoritesOnly?'В этой подборке нет сохранённых квартир. Нажмите на сердце в каталоге, чтобы добавить квартиру.':'Таких квартир нет. Измените бюджет или этаж.'}</p>`}</div>${a.length>size?btn('more','Показать ещё','pill more'):''}`}
 
-function show(html,cls=''){closeDeck();dlg.className=cls;dlg.setAttribute('aria-label',cls==='navdlg'?'Меню сайта':cls==='light'?'Просмотр изображения':'Дом у моря');dlg.querySelector('article').innerHTML=html;if(!dlg.open)dlg.showModal();dlg.scrollTop=0}
+function show(html,cls=''){closeDeck();dlg.className=cls;dlg.setAttribute('aria-label',cls==='navdlg'?'Меню сайта':cls==='light'?'Просмотр изображения':'Дом у моря');dlg.querySelector('article').innerHTML=html;if(!dlg.open)dlg.showModal();else{const icon=dlg.querySelector(".close svg");if(icon)icon.replaceWith(icon.cloneNode(true))}dlg.scrollTop=0}
 
 const sections={place:locationPart,plans,pricing,progress}
 function init(){

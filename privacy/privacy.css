@@ -68,3 +68,41 @@ dialog.privacy-settings{
  .privacy-banner-icon{width:36px;height:36px;padding:8px;border-radius:10px}
  .privacy-card p{line-height:1.35}
 }
+
+/* Общая кнопка закрытия */
+dialog[open] button:is(.close.round,.privacy-close){
+ display:grid;place-items:center;box-sizing:border-box;cursor:pointer;
+ width:44px;height:44px;min-width:44px;min-height:44px;padding:0;
+ background:linear-gradient(145deg,#285255,#102b30 75%);color:#fffdf2;
+ border:0;border-radius:50%;box-shadow:inset 0 0 0 1px #fff5,0 3px 14px #06212833;
+ transition:box-shadow .3s,scale .2s;touch-action:manipulation
+}
+dialog[open] button:is(.close.round,.privacy-close) svg{width:44px;height:44px;display:block;pointer-events:none;color:inherit;transform:none}
+dialog[open] button:is(.close,.privacy-close) svg path{stroke:currentColor;stroke-width:1.75;stroke-dasharray:20;animation:drawSeaX .42s ease-out backwards}
+dialog[open] button:is(.close,.privacy-close) svg path:last-child{animation-delay:.09s}
+dialog[open] button:is(.close,.privacy-close) svg circle{transform-origin:22px 22px;transform:rotate(-25deg);transition:transform .65s cubic-bezier(.22,.7,.21,1);animation:seaOrbit .56s ease-out}
+@keyframes drawSeaX{from{stroke-dashoffset:20}to{stroke-dashoffset:0}}
+@keyframes seaOrbit{from{stroke-dashoffset:34;opacity:.1}to{stroke-dashoffset:0;opacity:1}}
+dialog[open] button:is(.close.round,.privacy-close):focus-visible{outline:2px solid #d6aa59;outline-offset:3px}
+@media(hover:hover){
+dialog[open] button:is(.close.round,.privacy-close):hover svg circle{transform:rotate(65deg)}
+dialog[open] button:is(.close.round,.privacy-close):hover{box-shadow:inset 0 0 0 1px #fff6,0 5px 16px #06212855}
+}
+dialog[open] button:is(.close.round,.privacy-close):active{scale:.91}
+@media(prefers-reduced-motion:reduce){
+dialog[open] button:is(.close.round,.privacy-close),dialog[open] button:is(.close.round,.privacy-close) svg *{animation:none!important;transition:none!important;scale:1!important;transform:none!important}
+}
+
+
+/* Cinema R2 */
+@media(min-width:741px){
+ body[data-theme] header .brand{font-size:clamp(17px,1.42vw,19px)}
+}
+html:not([data-key-nav]) body :is(button,a,select,summary,[tabindex],input:is([type=checkbox],[type=radio],[type=range])):focus,
+html:not([data-key-nav]) .capitalSwitch:has(:focus){outline:none!important}
+html[data-key-nav] body :is(button,a,select,summary,[tabindex]):focus-visible{outline:2px solid currentColor;outline-offset:2px}
+html[data-key-nav] body dialog[open] button:is(.close.round,.privacy-close):focus-visible{outline:2px solid #bf9147;outline-offset:2px}
+@media(hover:hover) and (prefers-reduced-motion:no-preference){
+ dialog[open] button:is(.close.round,.privacy-close) svg{transition:transform .55s cubic-bezier(.22,.7,.21,1)}
+ dialog[open] button:is(.close.round,.privacy-close):hover svg{transform:rotate(90deg)}
+}

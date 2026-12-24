@@ -140,10 +140,10 @@ test('receipt adapter checks operation/expiry and immutable server document matc
   assert.equal((footer.match(/href="privacy\.html"/g)||[]).length,1);
   assert.equal((footer.match(/data-privacy-settings/g)||[]).length,1);
   assert.doesNotMatch(footer,/href="consent-|Информация о проекте|footer-disclosure|не является застройщиком/);
-  for(const copy of ['Агентство недвижимости «Яра»','Застройщик ЖК — ГК «Садовое кольцо».','Информация не является публичной офертой']){
+  for(const copy of ['© 2026 ЖК «Дом у моря»','Информация не является публичной офертой']){
    assert.ok(footer.includes(copy),name+': '+copy);
   }
-  assert.doesNotMatch(footer,/ИП Саврасова|ИНН 366210396814|ОГРНИП 318366800035941/,name+': business details remain in legal documents, not in the footer');
+  assert.doesNotMatch(footer,/Агентство недвижимости|Застройщик ЖК|ИП Саврасова|ИНН 366210396814|ОГРНИП 318366800035941/,name+': business details remain in legal documents, not in the footer');
  }
  for(const copy of ['Саврасова Елена Анатольевна','<dt>ИНН</dt><dd>366210396814</dd>','<dt>ОГРНИП</dt><dd>318366800035941</dd>']){
   assert.ok(fs.readFileSync('privacy.html','utf8').includes(copy),'privacy.html keeps the operator identity: '+copy);

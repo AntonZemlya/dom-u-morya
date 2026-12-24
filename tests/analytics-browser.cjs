@@ -124,7 +124,7 @@ async function freePort(){return new Promise(r=>{const s=net.createServer();s.li
   const preview='http://127.0.0.1:4183',off=await fixture({enabled:false,approved:false,site:preview}),p=off.p;
   for(const route of ['/','/privacy.html','/consent-personal-data.html','/consent-analytics.html']){
    await p.goto(preview+route);if(await p.locator('#cookie-banner').isVisible())await p.locator('#cookie-decline').click();await p.locator('[data-privacy-settings]').first().click();
-   assert.equal(await p.locator('footer a[href="privacy.html"]').count(),1);assert.equal(await p.locator('footer [data-privacy-settings]').count(),1);
+   assert.equal(await p.locator('footer a[href="privacy.html"]').count(),route==='/'?1:0);assert.equal(await p.locator('footer [data-privacy-settings]').count(),1);
    assert.equal(await p.locator('#privacy-settings a').count(),1);assert.equal(await p.locator('#privacy-settings a[href="/consent-personal-data.html"]').count(),0);assert.equal(await p.locator('#privacy-settings a[href="/consent-analytics.html"]').count(),1);
    await p.locator('[data-privacy-save]').click();await p.reload();
    await p.locator('[data-privacy-settings]').first().click();assert.equal(await p.locator('[data-privacy-save]').getAttribute('aria-pressed'),'true');

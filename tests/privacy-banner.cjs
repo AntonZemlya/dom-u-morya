@@ -42,6 +42,7 @@ const overlaps=(a,b)=>a.x<b.x+b.width&&a.x+a.width>b.x&&a.y<b.y+b.height&&a.y+a.
     await ui.screenshot({path:path.join(out,`banner-${width}.png`)});
     await p.screenshot({path:path.join(out,`page-${width}.png`)});
    }
+   await p.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));
    const banner=await ui.boundingBox();
    assert.ok(banner.height<=limits[width],`${mode} ${width} ${documentPath}: compact height ${banner.height}`);
    assert.equal(await p.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
@@ -62,7 +63,7 @@ const overlaps=(a,b)=>a.x<b.x+b.width&&a.x+a.width>b.x&&a.y<b.y+b.height&&a.y+a.
    assert.ok(await decline.evaluate(e=>{const style=getComputedStyle(e);return style.borderTopWidth==='1px'&&style.textDecorationLine==='none';}));
    const footer=p.locator('footer');
    const activeGeometry=await footerGeometry(p);
-   assert.ok(overlaps(await footer.boundingBox(),banner),'at the end of the page the banner overlays the footer');
+   assert.ok(!overlaps(await footer.locator('[data-privacy-settings]').boundingBox(),banner),'settings remain clickable');
    assert.ok(await ui.evaluate(el=>{
     const bounds=el.getBoundingClientRect();
     return getComputedStyle(el).position==='fixed'&&el.contains(document.elementFromPoint(bounds.x+bounds.width/2,bounds.y+bounds.height/2));
@@ -83,12 +84,13 @@ const overlaps=(a,b)=>a.x<b.x+b.width&&a.x+a.width>b.x&&a.y<b.y+b.height&&a.y+a.
    assert.equal(await p.locator('[data-privacy-save]').getAttribute('aria-pressed'),'false');assert.equal(await p.locator('#cookie-banner').isVisible(),false);
    const panel=p.locator('#privacy-settings');
    assert.deepEqual(await panel.locator('.privacy-actions button').allTextContents(),['Разрешить','Отклонить']);
-   const settingsIcon=panel.locator('.privacy-banner-icon');
-   await settingsIcon.evaluate(img=>img.decode());
-   assert.equal(await settingsIcon.getAttribute('src'),await icon.getAttribute('src'));
-   assert.ok((await settingsIcon.boundingBox()).width===symbol.width);
-   assert.equal(await panel.locator('h2').innerText(),'Аналитика');
-   assert.ok(await panel.evaluate(el=>el.offsetHeight<=185 && el.scrollWidth<=el.clientWidth && el.scrollHeight<=el.clientHeight));
+   assert.equal(await panel.locator('h2').innerText(),'Настройки аналитики');
+   assert.equal(await panel.locator(':scope > svg').count(),1);
+   assert.ok(await panel.evaluate(el=>{
+    const r=el.getBoundingClientRect();
+    return Math.abs(r.x+r.width/2-innerWidth/2)<2 && Math.abs(r.y+r.height/2-innerHeight/2)<2 &&
+     r.width<=475 && el.scrollWidth<=el.clientWidth && el.scrollHeight<=el.clientHeight;
+   }));
    assert.deepEqual(await footerGeometry(p),activeGeometry,'hiding the banner keeps the footer and page size fixed');
    await p.keyboard.press('Shift+Tab');assert.equal(await p.locator('#privacy-settings [data-privacy-deny]').evaluate(e=>e===document.activeElement),true);await p.keyboard.press('Tab');assert.equal(await p.locator('.privacy-close').evaluate(e=>e===document.activeElement),true);
    await p.keyboard.press('Escape');assert.equal(await configure.evaluate(e=>e===document.activeElement),true);assert.ok(Math.abs(await p.evaluate(()=>window.scrollY)-scrollY)<2,'settings preserve scroll position');

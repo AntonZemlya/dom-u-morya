@@ -11,12 +11,11 @@ const lifecycle=createAnalyticsLifecycle({config:c,host:location.hostname,contro
 addEventListener('hashchange',()=>{if(!page())lifecycle.stop();});
 const banner=document.createElement('aside');banner.className='privacy-banner privacy-card';banner.id='cookie-banner';banner.hidden=true;
 banner.setAttribute('aria-labelledby','privacy-banner-title');
-const analyticsCopy=(titleId,settingsMode=false)=>`
+const analyticsCopy=(titleId)=>`
  <img class="privacy-banner-icon" src="/assets/analytics-icon.svg" width="48" height="48" alt="">
  <div class="privacy-banner-copy">
   <h2 id="${titleId}">Аналитика</h2>
   <p>Разрешить Яндекс Метрике вести статистику посещений?<br><a href="/consent-analytics.html">Подробнее об аналитике</a>.</p>
-  ${settingsMode ? '<p role="status" data-privacy-status></p>' : ''}
  </div>
 `;
 banner.innerHTML=`${analyticsCopy("privacy-banner-title")}
@@ -25,10 +24,14 @@ banner.innerHTML=`${analyticsCopy("privacy-banner-title")}
   <button type="button" class="privacy-action" id="cookie-decline" data-privacy-choice="denied">Отклонить</button>
  </div>`;
 document.body.append(banner);
-const settings=document.createElement('dialog');settings.id='privacy-settings';settings.className='privacy-settings privacy-card';settings.setAttribute('data-simple-overlay','');settings.setAttribute('aria-labelledby','privacy-title');
+const settings=document.createElement('dialog');settings.id='privacy-settings';settings.className='privacy-settings';settings.setAttribute('data-simple-overlay','');settings.setAttribute('aria-labelledby','privacy-title');
 settings.innerHTML=`
  <button type="button" class="privacy-close" aria-label="Закрыть настройки аналитики"><svg aria-hidden="true" viewBox="0 0 44 44" fill="none" stroke-linecap="round"><circle cx="22" cy="22" r="20" stroke="#efcf90" stroke-dasharray="31 31.832" stroke-width="1.25"/><path d="M15.5 15.5L28.5 28.5"/><path d="M28.5 15.5L15.5 28.5"/></svg></button>
- ${analyticsCopy("privacy-title",true)}
+ <svg aria-hidden="true" viewBox="0 0 36 36" width="36" height="36" stroke="currentColor" fill="none" stroke-width="1.7" stroke-linecap="round"><path d="M7 22V14m7 6V7m7 11V12m7 6V4M3 26q4-3 8 0t8 0 8 0 7 0M8 31q4-3 8 0t8 0 6 0"/></svg>
+ <h2 id="privacy-title">Настройки аналитики</h2>
+ <p role="status" data-privacy-status></p>
+ <p>Сайт работает и без Метрики. Выбор можно изменить внизу любой страницы. <a href="/consent-analytics.html" target="_blank" rel="noopener">Какие данные собираются</a></p>
+ <p>Браузер запоминает ваш выбор на срок до 180 дней.</p>
  <div class="privacy-actions">
   <button type="button" class="privacy-action" data-privacy-save>Разрешить</button>
   <button type="button" class="privacy-action" data-privacy-deny>Отклонить</button>
@@ -37,9 +40,17 @@ document.body.append(settings);let opener=null,pageY=0;
 function modalActive(){return !!document.querySelector('dialog[open]:not(#privacy-settings)')||document.querySelector('.menu-toggle')?.getAttribute('aria-expanded')==='true';}
 function updateBannerOffset(){
  if(banner.hidden)return;
+ const trigger=document.querySelector('footer [data-privacy-settings]');
+ if(trigger){
+  const rect=trigger.getBoundingClientRect();
+  const lift=rect.bottom>0 && rect.top<innerHeight ? Math.min(innerHeight-rect.top+12,innerHeight/2) : 0;
+  banner.style.setProperty('--settings-clearance',lift+'px');
+ }
  const offset=Math.ceil(banner.getBoundingClientRect().height+parseFloat(getComputedStyle(banner).bottom));
  document.documentElement.style.setProperty('--privacy-banner-offset',`${offset}px`);
 }
+addEventListener('scroll',updateBannerOffset,{passive:true});
+addEventListener('resize',updateBannerOffset);
 function updateBanner(){banner.hidden=controller.state!=='unknown'||settings.open||modalActive();document.getElementById('scroll-top-btn')?.classList.toggle('no-cookie-banner',banner.hidden);updateBannerOffset();}
 new ResizeObserver(updateBannerOffset).observe(banner);
 let expiryTimer;
@@ -54,7 +65,7 @@ function sync(){clearTimeout(expiryTimer);if(controller.record)expiryTimer=setTi
    ? 'Аналитика отключена. Ждём подтверждения отзыва.'
    : !controller.storageAvailable ? 'Не удалось сохранить выбор. Аналитика отключена.'
    : granted ? (deploymentOff ? 'Разрешение сохранено. Счётчик отключён.' : lifecycle.active ? 'Аналитика включена.' : 'Разрешение сохранено. Аналитика недоступна.')
-   : controller.state==='unknown' ? '' : 'Аналитика отключена.';
+   : controller.state==='unknown' ? 'Вы ещё не сделали выбор.' : 'Аналитика отключена.';
  };
  updateSettings();
  void lifecycle.sync().then(updateSettings,updateSettings);
@@ -62,7 +73,7 @@ function sync(){clearTimeout(expiryTimer);if(controller.record)expiryTimer=setTi
 }
 function restorePrivacyFocus(){updateBanner();const target=opener?.getClientRects().length?opener:document.querySelector('.logo-link');target?.focus({preventScroll:true});}
 function close(){settings.close();scrollTo({top:pageY,behavior:'instant'});restorePrivacyFocus();}
-function open(from){if(modalActive())return;opener=from;pageY=scrollY;settings.showModal();updateBanner();settings.querySelector('.privacy-close').focus();sync();}
+function open(from){if(settings.open||modalActive())return;opener=from;pageY=scrollY;settings.showModal();settings.scrollTop=0;updateBanner();settings.querySelector('.privacy-close').focus();sync();}
 // Fixed payload-free events; never read form fields or forward IDs/calculation values.
 document.addEventListener('click',e=>{
  const a=e.target instanceof Element?e.target.closest('a[href]'):null;

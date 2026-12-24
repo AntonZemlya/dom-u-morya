@@ -57,7 +57,21 @@ const {root,server,browser,stable}=require('./helpers.cjs')
    const styles=await x.evaluate(el=>[getComputedStyle(el).outlineStyle,...['circle','path'].map(t=>getComputedStyle(el.querySelector(t)).animationName)])
 
    assert.deepEqual(styles,['none','seaOrbit','drawSeaX'])
-   await p.keyboard.press('Escape');await x.waitFor({state:'hidden'})
+   if(selector==='[data-privacy-settings]'){
+       const panel=p.locator('#privacy-settings')
+       await panel.evaluate(el=>Promise.all(el.getAnimations().map(a=>a.finished)))
+       const before=await panel.boundingBox()
+       await x.hover()
+       await panel.evaluate(async el=>{
+         const start=performance.now()
+         do{
+           await new Promise(requestAnimationFrame)
+           if(el.scrollWidth>el.clientWidth||el.scrollHeight>el.clientHeight)throw Error('Settings overflow on hover')
+         }while(performance.now()-start<650)
+       })
+       assert.deepEqual(await panel.boundingBox(),before)
+     }
+     await p.keyboard.press('Escape');await x.waitFor({state:'hidden'})
    assert.equal(await btn.evaluate(e=>getComputedStyle(e).outlineStyle),'none')
    await btn.click();await x.click();await x.waitFor({state:'hidden'})
    assert.equal(await btn.evaluate(e=>getComputedStyle(e).outlineStyle),'none')

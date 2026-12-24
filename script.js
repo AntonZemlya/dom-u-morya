@@ -1,989 +1,1051 @@
-"use strict";
+(()=>{
+'use strict'
+const data=JSON.parse(document.getElementById('site-data').textContent)
+const CATALOG_VERSION=data.catalog_version??(location.hostname==='zhk-dom-umorya.ru'?'bundled':null)
+const flats=data.apartments.filter(f=>f.developer_availability==='InStock').sort((a,b)=>a.price_rub-b.price_rub)
+const asOf=document.getElementById('catalog-checked-at')?.textContent||data.snapshot_date
 
-// Переход по входящей ссылке не должен прокручивать всю страницу от обложки.
-// Начальную позицию выбирает браузер. После загрузки обычные переходы снова плавные.
-if (['#plans','#pricing','#calculator','#location','#progress','#contact'].includes(location.hash)) {
-  document.documentElement.style.scrollBehavior = 'auto';
-  window.addEventListener('load', () => requestAnimationFrame(() => {
-    document.documentElement.style.removeProperty('scroll-behavior');
-  }), {once:true});
+const albums=Object.fromEntries(data.media.construction.map(m=>[m.title,m.images.map(p=>[p.src,p.title])]))
+const emit=name=>document.dispatchEvent(new Event('dom:'+name))
+let statusRequest
+const settings=()=>statusRequest??=fetch('api/form-status.php',{cache:'no-store',signal:AbortSignal.timeout(4000)})
+ .then(r=>r.ok?r.json():null).catch(()=>null)
+let pending=false, previous
+const places = [
+ ['Набережная','≈ 5','пешком','От проспекта Адмирала Лунина можно спуститься к морю. Пять минут — ориентир до набережной. До оборудованной части пляжа нужно пройти дальше.'],
+ ['Городской сад','5','на машине','За тенистыми аллеями можно отправиться в Городской сад. Из Приморского района туда удобно заехать по дороге в центр.'],
+ ['Приморский парк','10','на машине','Если хочется сменить набережную на прогулку среди деревьев, рядом с побережьем есть ещё один маршрут. На поездку туда и обратно заложите около двадцати минут.'],
+ ['Железнодорожный вокзал','20','на машине','Двадцать минут — ориентир для самой поездки. Если встречаете близких, оставьте время на парковку и дорогу до платформы.']
+]
+const tour=[
+ ['Своё дело на первой линии','Представьте кофейню с окнами на прогулочную улицу. Или цветочную лавку, за букетом в которую спускаются прямо из дома. На первом этаже предусмотрено 15 коммерческих помещений.'],
+ ['Берег за порогом','В лобби продолжается палитра побережья. Светлое дерево, оттенки тёплого песка, мягкий рассеянный свет. Даже когда за окнами ноябрь, здесь остаётся немного лета.'],
+ ['Выше, к горизонту','У этого дома есть два разных утра. Внизу можно выйти к морю, пока на берегу ещё тихо. А наверху, в квартире с видом на море, встретить рассвет на своём балконе. В доме предусмотрено три лифта.'],
+ ['Ориентир на берегу','Когда возвращаешься с долгой прогулки вдоль моря, свой дом видно издалека. На фоне неба выделяются светлый фасад и линии открытых балконов.'],
+ ['Вечер на своей террасе','Ужин на двоих, огни города и море до самого горизонта. В некоторых квартирах на верхних этажах есть открытые террасы. Летом здесь можно устроить вторую гостиную.'],
+ ['Дом начинается во дворе','С дорожки среди цветов вы попадаете прямо в лобби. Вход на уровне земли особенно ценишь, когда с пляжа возвращается вся семья с коляской и детскими самокатами.'],
+ ['На велосипеде вдоль моря','Выехать к воде до завтрака или прокатиться всей семьёй на закате? В доме предусмотрели место для велосипедов и колясок, чтобы любимый маршрут начинался прямо у двери.'],
+ ['Место встречи','В доме у моря всегда найдётся повод позвать близких в гости. Встретить их внизу, оставить чемоданы у себя и сразу повести на берег — показать свой любимый закат.']
+]
+const artwork={
+  "tower": "assets/cinema/tower.webp",
+  "court": "assets/cinema/court.webp",
+  "elevators": "assets/cinema/elevators.webp",
+  "shops": "assets/cinema/shops.webp",
+  "living": "assets/cinema/living.webp",
+  "terrace": "assets/cinema/terrace.webp",
+  "bikes": "assets/cinema/bikes.webp",
+  "bath": "assets/cinema/bath.webp",
+  "entrance": "assets/cinema/entrance.webp",
+  "kitchen": "assets/cinema/kitchen.webp",
+  "lobby": "assets/cinema/lobby.webp",
+  "hall": "assets/cinema/hall.webp"
 }
+const cinemaShots=['shops','lobby','elevators','tower','terrace','court','bikes','entrance']
+const gallery=cinemaShots.map((key,i)=>[artwork[key],...tour[i]])
+// Start on the terrace, then follow the path home from the promenade.
+gallery.splice(0,8,...[4,3,1,2,0,5,6,7].map(i=>gallery[i]))
+const diary = [
+['Каркас третьего этажа','26 ноября застройщик сообщил о начале работ на третьем этаже. Уже видно, как меняется силуэт дома со стороны улицы.',[
+['Угол дома','На углу видны бетонные колонны сразу нескольких уровней. Между ними ещё нет стен, поэтому хорошо читается глубина будущих помещений.'],
+['Под будущей плитой','Ряд временных стоек поддерживает форму для заливки. Внизу видны широкие проёмы первого этажа.'],
+['Дом со стороны улицы','На общем плане можно проследить, как перекрытия соединяют отдельные колонны. Вместе они образуют каркас дома.'],
+['Между деревьями','С противоположной стороны ограды уже видно верхнюю площадку. Зелёный забор помогает сравнить высоту дома с октябрьскими снимками.'],
+['Следующее перекрытие','По краям верхнего уровня выступают жёлтые балки. На них собирают основание для следующей бетонной плиты.']]],
+['Первый наземный этаж','В октябре работы вышли из котлована. Застройщик сообщил о начале устройства железобетонных конструкций первого этажа.',[
+['Границы помещений','Из перекрытия цоколя поднимаются колонны. Между ними уже можно представить ширину помещений на первом этаже.'],
+['На стыке двух уровней','Тёмная часть стены внизу отмечает цоколь. Выше на временных опорах собирают настил следующего перекрытия.'],
+['Со стороны въезда','Если смотреть через площадку, за навесом хорошо виден ряд новых колонн. Над ними оставили стальные стержни для продолжения каркаса.'],
+['Вид из квартала','С этой точки дом впервые хорошо видно над оградой. Через месяц с того же места можно будет сравнить уже несколько этажей.'],
+['Под настилом','Частые стойки держат настил по всей длине будущего пролёта. После того как бетон наберёт прочность, временные опоры уберут.'],
+['Вдоль фасада','На переднем плане сложены синие стойки. Такие же элементы уже поддерживают перекрытие вдоль длинной стороны дома.']]],
+['Из цоколя к первому этажу','С высоты видно, как устроена нижняя часть дома. Внутри общего контура появились стены и опоры.',[
+['Контур цоколя','По краю видна тёмная защитная поверхность стен. Внутри ещё открыт весь нижний уровень дома.'],
+['Внутри периметра','Ряды бетонных опор делят широкую площадку на пролёты. Сверху хорошо видно, как они расположены относительно наружной стены.'],
+['Со стороны торца','С этого ракурса можно заглянуть вдоль центральной части дома. По обе стороны остаются открытые участки будущего перекрытия.'],
+['С высоты','По длинной стороне видны щиты и готовые участки стен. Короткая сторона обращена к дороге за оградой.']]],
+['Перекрытие над цоколем','В августе над стенами начали собирать настил. Месяц назад на этом месте были открытые арматурные каркасы.',[
+['Стальная сетка','Почти всю верхнюю площадку закрывает сетка арматуры. Вертикальные стержни отмечают места будущих стен и опор.'],
+['Край настила','Вдоль ближайшей стены видны край настила и временные опоры. Сверху готовят площадку под бетон.'],
+['Угловая часть','С угла хорошо видно, как длинная и короткая стены замыкают контур. На верхнем уровне остаются прямоугольные проёмы.'],
+['Вдоль наружной стены','За светлой стеной цоколя проступают линии внутренних конструкций. Рядом оставлен проход для техники.'],
+['Под перекрытием','Со стороны торца можно увидеть, что находится под настилом. Между бетонными опорами ещё открыты широкие пролёты.']]],
+['Стены цокольного этажа','К концу июля застройщик подтвердил заливку фундаментной плиты. На ней уже собирают и бетонируют стены и опоры цоколя.',[
+['За оградой','Пока дом почти не виден с улицы. Основная работа идёт ниже уровня дороги, на дне котлована.'],
+['Спуск на площадку','С временной лестницы хорошо видно, как густо расположены стальные стержни. Вокруг них соберут форму для бетона.'],
+['Перед заливкой','Щиты на переднем плане собраны в стопки. Из них делают опалубку, которая удерживает бетон, пока он твердеет.'],
+['Первый угол','У края плиты уже появилась невысокая бетонная стена. Из неё выступает арматура для продолжения конструкции.'],
+['Будущие опоры','Вертикальные стальные каркасы стоят прямо на плите. После заливки на их месте появятся железобетонные опоры.'],
+['Масштаб площадки','За деревьями видны верхушки арматуры. Соседний дом даёт представление о расстоянии от стройки до жилого квартала.']]],
+['Основание дома','В июне рабочая площадка в котловане покрывается рядами арматуры. Так готовят основание фундаментной плиты.',[
+['Вид от ограды','Границы дома можно проследить по тёмному прямоугольнику на дне котлована. Вдоль него оставили место для прохода.'],
+['На уровне арматуры','Со ступеней видно пересечение стержней. Такая сетка внутри бетона помогает плите воспринимать нагрузку.'],
+['Край будущей плиты','Отсюда хорошо видна разница между светлым основанием и участком, на котором уже уложена арматура.'],
+['Подъезд к котловану','На ближней стороне оставили место для подачи материалов. За ограждением продолжается подготовка основания.'],
+['Вся площадка','Длинная сторона будущего дома видна почти целиком. Работы сосредоточены у основания, пока над землёй ещё нет этажей.']]],
+['Подготовка к фундаменту','После земляных работ на дне котлована появилась ровная светлая площадка. На следующих снимках здесь уже будет арматура.',[
+['Первые ровные участки','Сверху видно, как на дне котлована формируется ровное основание. По краям ещё работают с грунтом.'],
+['От края до края','Светлая поверхность заняла большую часть площадки. Вдоль стенок котлована остаются узкие рабочие проходы.'],
+['Вид вдоль дома','По прямоугольному основанию можно оценить длину будущего корпуса. Рядом складируют материалы для следующего этапа.'],
+['Со стороны въезда','С этой точки видна и рабочая площадка, и подъезд техники. На краю котлована оставили свободное пространство для разгрузки.']]],
+['Котлован','Так выглядел участок в начале фотоотчётов. По мере выемки грунта становятся видны габариты будущего дома.',[
+['На месте будущего дома','Между дорогой и деревьями очерчен периметр стройки. Внутри ограды техника выбирает грунт.'],
+['Длинная сторона','С высоты уже можно различить прямоугольник котлована. Вдоль одной из его сторон расположены временные постройки.'],
+['Работа в глубине','Центр площадки заметно ниже проезжей части. Техника работает на нескольких участках дна котлована.'],
+['Вдоль ограждения','С этой стороны особенно хорошо виден перепад высот между дорогой и основанием будущего дома.'],
+['Подъезд для техники','Широкий спуск соединяет уровень улицы с котлованом. По нему вывозят грунт и доставляют материалы.']]]
+]
+Object.values(albums).forEach((pics,m)=>pics.forEach((pic,i)=>pic.splice(1,1,...diary[m][2][i])))
 
-/* ---------- static data ---------- */
-const SITE_DATA = JSON.parse(document.getElementById('site-data').textContent);
-const CATALOG_VERSION = SITE_DATA.catalog_version
-  ?? (location.hostname === 'zhk-dom-umorya.ru' ? 'bundled' : null);
-const PLANS = ContentModel.plans(SITE_DATA.apartments);
-const CATEGORIES = ContentModel.categories(PLANS);
-const TABS = CATEGORIES.map(c=>({key:c.key,label:c.title+' · '+c.count}));
-const ICONS = {
-  calc: 'M7.5 3h9a1 1 0 0 1 1 1v16a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1M9.5 7.5h5M9.5 12h1.5M9.5 16h1.5M14 12v4.5',
-  plan: 'M4 4h16v16H4zM4 14h8M12 4v16',
-  installment: 'M4 6.5h16v13.5H4zM4 10.5h16M8.5 3.5v4M15.5 3.5v4',
-  full: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18M8.5 12l2.5 2.5 4.5-5',
-};
-const ABOUT_THEMES = [
-  {key:'arch',label:'Архитектура и виды',photo:true,media:'визуализация фасада',
-   title:'Дом-маяк на первой береговой линии',
-   lead:'18 этажей над водой: чем выше квартира, тем шире панорама Азовского моря и городской набережной.',
-   items:[
-     {t:'Морские пейзажи за окном',d:'Первая береговая линия — вид на воду и набережную.'},
-     {t:'18 этажей, один корпус',d:'258 квартир в проекте, от студий до квартир с тремя спальнями.'},
-     {t:'Отделка «под ключ»',d:'Все квартиры сдаются с чистовой отделкой.'},
-     {t:'Рядом с побережьем',d:'Комплекс рядом с побережьем; время маршрута не измерялось.'},
-   ]},
-  {key:'yard',label:'Двор и территория',photo:false,media:'проект благоустройства',
-   title:'Закрытая озеленённая территория',
-   lead:'Двор для жителей: игровые комплексы, спорт и зоны отдыха, машины — по периметру.',
-   items:[
-     {t:'Закрытый двор',d:'В материалах застройщика предусмотрены озеленение и видеонаблюдение.'},
-     {t:'Детские площадки',d:'Игровые комплексы и зона отдыха с каучуковым покрытием.'},
-     {t:'Спортивная площадка',d:'Комплекс уличных тренажёров на территории.'},
-     {t:'Паркинг',d:'В материалах проекта предусмотрены парковочные места.'},
-   ]},
-  {key:'service',label:'Сервис в доме',photo:false,media:'визуализация входной группы',
-   title:'Всё необходимое — не выходя за периметр',
-   lead:'В проекте предусмотрены коммерческие помещения, входные группы и помещения для хранения.',
-   items:[
-     {t:'Коммерческая галерея',d:'Предусмотрены 15 коммерческих помещений площадью 26–65 м².'},
-     {t:'Консьерж и охрана',d:'По презентации планируются ресепшен и видеонаблюдение.'},
-     {t:'Колясочная и велосипедная',d:'Отдельные помещения, безбарьерная среда и пандусы.'},
-     {t:'Кладовые',d:'По презентации: 73 кладовые площадью 2,8–7 м².'},
-   ]},
-];
-const CAT_LABEL = {studio:'Студия','1k':'1 спальня','2k':'2 спальни','3k':'3 спальни'};
-const GALLERY = SITE_DATA.media.gallery;
-const FIELD_LABELS = {
-  plan: ['Интересующая планировка', 'интересующую планировку'],
-  email: ['E-mail', 'e-mail для подборки'],
-  channel: ['Как удобнее связаться', 'способ связи'],
-  time: ['Удобное время звонка', 'удобное время звонка'],
-};
-const FIELD_RESETS = { plan: { planChoice: '' }, email: { email: '' }, channel: { channel: 'Звонок' }, time: { callTime: '' } };
-const CHANNELS = ['Звонок', 'MAX', 'Telegram'];
-const CALL_TIMES = [['', 'Любое время'], ['9-12', '9:00–12:00'], ['12-15', '12:00–15:00'], ['15-18', '15:00–18:00']];
-const FIELD_ORDER = ['plan', 'email', 'channel', 'time'];
+/* Drag and playback share the same two photographs and the same continuous pose. */
+function createSceneDeck({stage, media, count, render, change, reduced, initial = 0, transitionFor, swipeOnButtons=false, layout, settle}) {
+  const panes = new Map();
+  const wrap = index => (index + count) % count;
+  // Leave enough of the reveal for playback after a quick swipe.
+  const gain = 1.06;
+  let reflection=null;
+  let current = initial;    // Selected by the visitor.
+  let resting = initial;    // Last fully visible pane.
+  let pair = null;
+  let flight = null;
+  let gesture = null;
+  let wheel = null;
+  let wheelTimer = 0;
+  let wheelSettling = false;
+  let suppressClickUntil = 0;
 
-function rub(n){ return Math.round(n).toLocaleString('ru-RU') + ' ₽'; }
-
-function formatRuPhone(raw){
-  let d = raw.replace(/\D/g, '');
-  if (!d) return '';
-  if (d.startsWith('8')) d = '7' + d.slice(1);
-  if (!d.startsWith('7')) d = '7' + d;
-  d = d.slice(0, 11);
-  const rest = d.slice(1);
-  let out = '+7';
-  if (rest.length) out += ' (' + rest.slice(0, 3);
-  if (rest.length >= 3) out += ')';
-  if (rest.length > 3) out += ' ' + rest.slice(3, 6);
-  if (rest.length > 6) out += '-' + rest.slice(6, 8);
-  if (rest.length > 8) out += '-' + rest.slice(8, 10);
-  return out;
-}
-
-/* ---------- PDF export (mortgage calc sheet) ---------- */
-function calcDocHtml(d, logo){
-  const row = (k, v) => `<tr><td class="k">${k}</td><td class="v">${v}</td></tr>`;
-  return `<!DOCTYPE html><html lang="ru"><head><meta charset="utf-8"><title>Расчёт ипотеки — ЖК «Дом у моря»</title>
-<link rel="stylesheet" href="${new URL('assets/fonts/fonts.css', document.baseURI).href}">
-<style>
-@page{size:A4;margin:0}
-*{box-sizing:border-box}
-body{margin:0;background:#F8F6F2;font-family:Sora,sans-serif;color:#25282D;-webkit-print-color-adjust:exact;print-color-adjust:exact}
-.sheet{width:210mm;min-height:297mm;margin:0 auto;background:#FBFAF7;padding:22mm 20mm 18mm;display:flex;flex-direction:column}
-.top{display:flex;justify-content:space-between;align-items:flex-start;gap:20px;padding-bottom:14px;border-bottom:1px solid rgba(37,40,45,.14)}
-.top img{height:46px;width:auto;display:block}
-.date{font:400 11px Sora;color:#5A6068;text-align:right;line-height:1.6}
-h1{font:500 30px/1.2 Newsreader,serif;margin:26px 0 6px}
-.sub{font:400 12.5px/1.6 Sora;color:#5A6068;margin:0 0 26px;max-width:60ch}
-.kick{font:500 10px Sora;letter-spacing:.09em;text-transform:uppercase;color:#C8A96A;margin-bottom:9px}
-.obj{background:#F2EEE7;border-radius:14px;padding:20px 22px;margin-bottom:26px}
-.obj .t{font:500 17px Sora;margin-bottom:5px}
-.obj .m{font:400 12.5px Sora;color:#5A6068}
-table{width:100%;border-collapse:collapse}
-td{padding:12px 0;border-bottom:1px solid rgba(37,40,45,.10);vertical-align:baseline}
-.k{font:400 12.5px Sora;color:#5A6068}
-.v{font:500 13.5px Sora;text-align:right}
-.hl{background:#F2EEE7;border-radius:14px;padding:18px 22px;margin-top:24px;display:flex;justify-content:space-between;align-items:baseline;gap:16px}
-.hl .l{font:400 12.5px Sora;color:#5A6068}
-.hl .r{font:400 26px Newsreader,serif}
-.foot{margin-top:auto;padding-top:22px;border-top:1px solid rgba(37,40,45,.14);display:flex;justify-content:space-between;gap:24px;flex-wrap:wrap}
-.foot div{font:400 11.5px/1.8 Sora;color:#5A6068}
-.foot b{display:block;font:500 12.5px Sora;color:#25282D;margin-bottom:4px}
-.note{font:400 10.5px/1.6 Sora;color:#5A6068;margin-top:14px}
-@media print{body{background:#FBFAF7}.sheet{margin:0}}
-</style></head><body><div class="sheet">
-<div class="top"><img src="${logo}" alt="Дом у моря"><div class="date">Расчёт от ${d.date}<br>Ориентировочный</div></div>
-<h1>Расчёт ипотеки</h1>
-<p class="sub">Расчёт по ЖК «Дом у моря», г. Мариуполь, пр. Адмирала Лунина, 25. Единая выбранная ставка применяется ко всей сумме. Льготный лимит и условия банка требуют отдельной проверки; комбинированная ипотека не моделируется.</p>
-<div class="kick">${d.custom ? 'Произвольный расчёт' : 'Выбранная планировка'}</div>
-<div class="obj"><div class="t">${d.objectTitle}</div><div class="m">${d.objectMeta}</div>${d.sourceUrl?`<div class="m" style="margin-top:8px;overflow-wrap:anywhere;font-size:10px">Источник: ${d.sourceUrl.replaceAll("&","&amp;")}<br>Цену и наличие уточнит агентство.</div>`:""}</div>
-<div class="kick">Параметры</div>
-<table>
-${row('Программа', d.program)}
-${row('Стоимость квартиры', d.price)}
-${row('Первоначальный взнос', d.down)}
-${row('Сумма кредита', d.loan)}
-${row('Срок кредита', d.term)}
-${row('Ставка', d.rate)}
-${row('Необходимый доход', d.income)}
-</table>
-${d.warning ? `<p class="note">${d.warning}</p>` : ''}
-<div class="hl"><span class="l">Ежемесячный платёж</span><span class="r">${d.payment}</span></div>
-<p class="note">Доход рассчитан из условия, что платёж не превышает 40% ежемесячного дохода — стандартное требование банков при одобрении. Материалы носят информационный характер и не являются офертой.</p>
-<div class="foot">
-<div><b>Консультации агентства по ЖК «Дом у моря»</b>ИП Саврасова Елена Анатольевна<br>+7 (952) 956-88-75 · info@anyara.ru<br>ИНН 366210396814 · ОГРНИП 318366800035941</div>
-<div><b>Застройщик — ГК «Садовое кольцо»</b>Проектная декларация — наш.дом.рф, объект 69398</div>
-</div>
-</div>
-</body></html>`;
-}
-function loadScriptOnce(src){
-  if (!window.__scriptCache) window.__scriptCache = {};
-  if (window.__scriptCache[src]) return window.__scriptCache[src];
-  window.__scriptCache[src] = new Promise((res, rej) => {
-    const el = document.createElement('script');
-    el.src = src; el.onload = res; el.onerror = rej;
-    document.head.appendChild(el);
-  });
-  return window.__scriptCache[src];
-}
-async function makeCalcPdf(html, filename){
-  await Promise.all([
-    loadScriptOnce('assets/vendor/html2canvas.min.js'),
-    loadScriptOnce('assets/vendor/jspdf.umd.min.js'),
-  ]);
-  const frame = document.createElement('iframe');
-  frame.setAttribute('aria-hidden', 'true');
-  frame.style.cssText = 'position:fixed;left:-10000px;top:0;width:794px;height:1123px;border:0;opacity:0;pointer-events:none';
-  document.body.appendChild(frame);
-  try {
-    await new Promise(res => { frame.onload = res; frame.srcdoc = html; });
-    const doc = frame.contentDocument;
-    if (doc.fonts && doc.fonts.ready) { try { await doc.fonts.ready; } catch (e) {} }
-    await Promise.all(Array.from(doc.images).map(img => img.complete ? Promise.resolve() : new Promise(r => { img.onload = img.onerror = r; })));
-    await new Promise(r => setTimeout(r, 120));
-    const sheet = doc.querySelector('.sheet');
-    const canvas = await window.html2canvas(sheet, { scale: 2, backgroundColor: '#FBFAF7', useCORS: true, windowWidth: 794, width: sheet.offsetWidth, height: sheet.offsetHeight });
-    const pdf = new window.jspdf.jsPDF({ unit: 'mm', format: 'a4', orientation: 'portrait' });
-    const w = pdf.internal.pageSize.getWidth();
-    pdf.addImage(canvas.toDataURL('image/jpeg', 0.95), 'JPEG', 0, 0, w, w * canvas.height / canvas.width, undefined, 'FAST');
-    const blob = pdf.output('blob');
-    const url = URL.createObjectURL(new Blob([blob], { type: 'application/pdf' }));
-    const a = document.createElement('a');
-    a.href = url; a.download = filename;
-    document.body.appendChild(a); a.click(); a.remove();
-    document.dispatchEvent(new Event('dom:pdf-download'));
-    setTimeout(() => URL.revokeObjectURL(url), 60000);
-  } finally {
-    frame.remove();
-  }
-}
-
-/* ---------- app state ---------- */
-const state = {
-  filtersOpen: false, mortgageProgram: 'regional',
-  filter: PLANS[0].category, budget:0, floor:0, layout:'', sort:'price', sea:false, limit:6, planViews:{}, selectedPlanView:'furnished',
-  price: Math.min(...PLANS.map(p=>p.price)), downPct: ContentModel.minimumDownPayment(Math.min(...PLANS.map(p=>p.price)), ContentModel.mortgagePrograms.regional).value, downMode:'auto', downAdjustment:'', term: 30, rate: 2,
-  aboutTab: 'arch',
-  selectedPlanId: null,
-  snapshot: null,
-  formEnabled: false, formBusy: false, formAttempt: null,
-  name: '', phone: '', email: '', planChoice: '', consent: false,
-  channel: 'Звонок', callTime: '',
-  opts: [],
-  blurred: {},
-  pdfBusy: false,
-  menuOpen: false,
-  scrolled: false,
-  headerHidden: false,
-};
-
-function planLockedActive(){
-  const snap = state.snapshot;
-  if (!snap) return false;
-  return !!(snap.planTitle || (snap.kind === 'plan' ? snap.objectTitle : ''));
-}
-function snapPlanTitle(){
-  const snap = state.snapshot;
-  if (!snap) return '';
-  return snap.planTitle || (snap.kind === 'plan' ? snap.objectTitle : '');
-}
-
-function scrollToEl(id, gap){
-  const el = document.getElementById(id);
-  if (!el) return;
-  window.scrollTo({ top: el.getBoundingClientRect().top + window.scrollY - gap, behavior: 'smooth' });
-}
-function scrollToForm(){
-  requestAnimationFrame(() => {
-    const el = document.getElementById('request-form') || document.getElementById('contact');
-    if (!el) return;
-    const gap = window.innerWidth < 700 ? 84 : 108;
-    window.scrollTo({ top: el.getBoundingClientRect().top + window.scrollY - gap, behavior: 'smooth' });
-  });
-}
-
-/* ================= header / nav / reveal / scroll ================= */
-let lastScrollY = window.scrollY;
-function onScroll(){
-  const y = window.scrollY;
-  const hero = document.getElementById('hero-section');
-  const crossed = hero ? hero.getBoundingClientRect().bottom <= 0 : y > window.innerHeight;
-  const dy = y - lastScrollY;
-  state.scrolled = crossed;
-  if (y < 80) state.headerHidden = false;
-  else if (dy > 4) state.headerHidden = true;
-  else if (dy < -4) state.headerHidden = false;
-  lastScrollY = y;
-
-  const header = document.getElementById('site-header');
-  header.classList.toggle('scrolled', state.scrolled);
-  header.classList.toggle('header-hidden', !!state.headerHidden && !header.contains(document.activeElement) && !state.menuOpen);
-
-  const heroPhoto = document.getElementById('hero-photo');
-  if (heroPhoto) heroPhoto.style.transform = 'translateY(' + Math.min(6, y * 0.05).toFixed(1) + 'px)';
-
-  const scrollBtn = document.getElementById('scroll-top-btn');
-  scrollBtn.classList.toggle('visible', state.scrolled);
-  scrollBtn.classList.toggle('no-cookie-banner', document.getElementById('cookie-banner')?.hidden !== false);
-}
-
-function applyMenuState(){
-  document.getElementById('mobile-menu').classList.toggle('open', state.menuOpen);
-  document.getElementById('mobile-menu').inert = !state.menuOpen;
-  document.getElementById('mobile-menu').setAttribute('aria-hidden', String(!state.menuOpen));
-  const toggle = document.getElementById('nav-toggle');
-  toggle.classList.toggle('open', state.menuOpen);
-  toggle.setAttribute('aria-expanded', String(state.menuOpen));
-}
-function wireHeaderEvents(){
-  document.getElementById('nav-toggle').addEventListener('click', () => {
-    state.menuOpen = !state.menuOpen;
-    applyMenuState();
-  });
-  document.querySelectorAll('.mobile-menu-link').forEach(a => {
-    a.addEventListener('click', () => { state.menuOpen = false; applyMenuState(); });
-  });
-  document.addEventListener('click', e => {
-    if (state.menuOpen && !e.target.closest('#site-header')) { state.menuOpen = false; applyMenuState(); }
-  });
-  document.addEventListener('keydown', e => { if (e.key === 'Escape' && state.menuOpen) { state.menuOpen = false; applyMenuState(); document.getElementById('nav-toggle').focus(); } });
-  window.addEventListener('resize', () => { if (innerWidth > 1140) { state.menuOpen = false; applyMenuState(); } });
-  window.addEventListener('scroll', onScroll, { passive: true });
-}
-
-function setupRevealObserver(){
-  document.documentElement.classList.add('reveal-ready');
-  const observer = new IntersectionObserver((entries) => {
-    entries.forEach(entry => {
-      if (entry.isIntersecting) {
-        entry.target.classList.add('revealed');
-        observer.unobserve(entry.target);
-      }
-    });
-  }, { threshold: 0, rootMargin: '0px 0px -10% 0px' });
-  const revealAll = () => {
-    document.querySelectorAll('[data-reveal-key]').forEach(el => {
-      if (el.classList.contains('revealed')) return;
-      const r = el.getBoundingClientRect();
-      if (r.top < window.innerHeight && r.bottom > 0) el.classList.add('revealed');
-      else observer.observe(el);
-    });
-  };
-  revealAll();
-  window.addEventListener('hashchange', revealAll);
-}
-
-/* ================= cookie banner / scroll-top ================= */
-function wireScrollTopBtn(){
-  document.getElementById('scroll-top-btn').addEventListener('click', () => {
-    window.scrollTo({ top: 0, behavior: 'smooth' });
-  });
-}
-
-/* ================= plans ================= */
-function currentFilteredPlans(){
-  return PLANS.filter(p=>p.category===state.filter && (!state.budget||p.price<=state.budget) && (!state.floor||p.floor===state.floor) && (!state.layout||p.plan_group_id===state.layout) && (!state.sea||p.features.includes('Вид на море'))).sort((a,b)=>(state.sort==='area'?a.area_m2-b.area_m2:state.sort==='floor'?a.floor-b.floor:a.price-b.price)||a.number-b.number);
-}
-function renderTabs(){
-  const node=document.getElementById('plan-tabs'),hadFocus=node.contains(document.activeElement);
-  node.innerHTML=TABS.map(t=>`<button type="button" class="tab-chip${state.filter===t.key?' active':''}" data-tab="${t.key}" aria-pressed="${state.filter===t.key}">${t.label}</button>`).join('');
-  if(hadFocus)node.querySelector(`[data-tab="${state.filter}"]`).focus({preventScroll:true});
-  const groups=[...new Set(PLANS.filter(p=>p.category===state.filter).map(p=>p.plan_group_id))];
-  document.getElementById('layout-filter').innerHTML='<option value="">Все планировки</option>'+groups.map((g,i)=>{const ps=PLANS.filter(p=>p.plan_group_id===g);return `<option value="${g}">Тип ${i+1} · ${ps[0].area_m2.toLocaleString('ru-RU')} м² · ${ps.length} предл.</option>`;}).join('');
-  document.getElementById('layout-filter').value=state.layout;
-}
-function renderFilterDisclosure(){
-  const count = [state.budget, state.floor, state.layout, state.sea, state.sort !== 'price'].filter(Boolean).length;
-  const open = state.filtersOpen;
-  document.getElementById('catalog-controls').hidden = !open;
-  document.getElementById('toggle-filters').setAttribute('aria-expanded', String(open));
-  document.getElementById('filter-disclosure-status').textContent = open ? 'Открыты' : 'Скрыты';
-  const badge = document.getElementById('filter-count');
-  badge.textContent = String(count);
-  badge.setAttribute('aria-label', 'Активных условий: ' + count);
-  badge.hidden = !count;
-  document.getElementById('reset-filters-compact').hidden = !count;
-}
-function resetCatalogFilters(){
-  const compactFocused = document.activeElement.id === 'reset-filters-compact';
-  Object.assign(state, {budget:0, floor:0, layout:'', sort:'price', sea:false, limit:6});
-  for (const id of ['budget','floor','layout']) document.getElementById(id+'-filter').value = '';
-  document.getElementById('sort-filter').value = 'price';
-  document.getElementById('sea-filter').checked = false;
-  renderPlansGrid();
-  if (compactFocused) document.getElementById('toggle-filters').focus({preventScroll:true});
-}
-function renderPlansGrid(){
-  renderFilterDisclosure();
-  const list=currentFilteredPlans();
-  document.getElementById('plans-grid').innerHTML=list.slice(0,state.limit).map(p=>ContentModel.card(p,state.planViews[p.id]||p.plans[0].type)).join('')||'<div class="empty-catalog">По этим условиям предложений нет. Измените фильтры или сбросьте их.</div>';
-  document.getElementById('catalog-result').textContent=`Найдено: ${list.length} · показано: ${Math.min(state.limit,list.length)}`;
-  document.getElementById('show-more-plans').hidden=list.length<=state.limit;
-}
-function planViewLabel(p){return ContentModel.views[state.planViews[p.id]||p.plans[0].type];}
-function askPlan(plan){
-  state.snapshot={kind:'plan',kicker:'Ваш запрос',planChoice:plan.category,lotId:plan.id,lotPrice:plan.price,planView:state.planViews[plan.id]||plan.plans[0].type,sourceUrl:plan.source_url,snapshotDate:plan.snapshot_date,objectTitle:plan.title,objectMeta:plan.area_m2.toLocaleString('ru-RU')+' м² · '+plan.floor+' этаж · ID '+plan.id+' · '+rub(plan.price)+' · '+planViewLabel(plan),rows:[]};
-  state.planChoice=plan.category;updateForm();scrollToForm();
-}
-function calcHere(plan){state.selectedPlanId=plan.id;state.price=plan.price;state.selectedPlanView=state.planViews[plan.id]||plan.plans[0].type;document.getElementById('price-range').value=plan.price;updateAutomaticDownPayment();renderCalculator();scrollToEl('calculator',80);}
-function wirePlansEvents(){
-  // These progressive-enhancement links act as buttons once the catalog is live.
-  document.getElementById('plans-grid').addEventListener('keydown',e=>{
-    const variant=e.target.closest('[data-plan-view]');
-    if(variant&&e.key===' '){e.preventDefault();variant.click();}
-  });
-  document.getElementById('plan-tabs').addEventListener('click',e=>{const tab=e.target.closest('[data-tab]');if(!tab)return;state.filter=tab.dataset.tab;state.layout='';state.limit=6;renderTabs();renderPlansGrid();});
-  document.getElementById('plans-grid').addEventListener('click',e=>{
-    const variant=e.target.closest('[data-plan-view]');
-    if(variant){e.preventDefault();const id=variant.dataset.id;state.planViews[id]=variant.dataset.planView;const card=variant.closest('[data-lot-id]'),plan=PLANS.find(p=>p.id===id),asset=plan.plans.find(p=>p.type===variant.dataset.planView);card.querySelector('img').src=ContentModel.previewPath(asset);card.querySelector('img').alt=ContentModel.planAlt(plan,asset.type);card.querySelector('.plan-thumb').href=asset.local_path;card.querySelectorAll('[data-plan-view]').forEach(b=>b.setAttribute('aria-pressed',String(b===variant)));return;}
-    const el=e.target.closest('[data-action]');if(!el)return;const plan=PLANS.find(p=>p.id===el.dataset.id);if(!plan)return;e.preventDefault();
-    if(el.dataset.action==='open-plan-image')openLightbox('plan',plan.plans.findIndex(a=>a.type===(state.planViews[plan.id]||plan.plans[0].type)),plan.id);
-    else if(el.dataset.action==='ask-plan')askPlan(plan);else if(el.dataset.action==='calc-here')calcHere(plan);
-  });
-  for(const [id,key] of [['budget','budget'],['floor','floor'],['layout','layout'],['sort','sort'],['sea','sea']])document.getElementById(id+'-filter').addEventListener('change',e=>{state[key]=key==='sea'?e.target.checked:['budget','floor'].includes(key)?Number(e.target.value):e.target.value;state.limit=6;renderPlansGrid();});
-  for (const id of ['reset-filters','reset-filters-compact']) document.getElementById(id).addEventListener('click', resetCatalogFilters);
-  document.getElementById('toggle-filters').addEventListener('click', () => {
-    state.filtersOpen = !state.filtersOpen; renderFilterDisclosure();
-  });
-  document.getElementById('catalog-controls').addEventListener('keydown', e => {
-    if (e.key === 'Escape') {
-      e.preventDefault(); state.filtersOpen = false; renderFilterDisclosure();
-      document.getElementById('toggle-filters').focus({preventScroll:true});
+  function pane(index) {
+    if (!panes.has(index)) {
+      const el = render(index);
+      el.classList.add('scene-pane');
+      if (el.parentElement !== media) media.append(el);
+      panes.set(index, el);
     }
-  });
-  document.getElementById('show-more-plans').addEventListener('click',()=>{const next=currentFilteredPlans()[state.limit];state.limit+=6;renderPlansGrid();if(next)document.querySelector(`[data-lot-id="${next.id}"] .plan-thumb`).focus({preventScroll:true});});
-}
-/* ================= gallery and monthly albums ================= */
-function renderGallery(){/* Generated semantic HTML is also the live gallery. */}
-function wireGalleryEvents(){
-  document.getElementById('gallery-view-all').addEventListener('click',()=>openLightbox('gallery',0));
-  document.getElementById('gallery-grid').addEventListener('click',e=>{const a=e.target.closest('[data-action]');if(a){e.preventDefault();openLightbox('gallery',Number(a.dataset.index));}});
-  const tabs=document.getElementById('construction-tabs');
-  tabs.innerHTML=SITE_DATA.media.construction.map((m,i)=>`<button type="button" class="tab-chip${i===0?' active':''}" data-month="${m.month}" aria-pressed="${i===0}">${m.title}</button>`).join('');
-  const select=month=>{document.querySelectorAll('.construction-album').forEach(d=>{d.hidden=d.dataset.album!==month;d.open=!d.hidden;});tabs.querySelectorAll('button').forEach(b=>{b.setAttribute('aria-pressed',String(b.dataset.month===month));b.classList.toggle('active',b.dataset.month===month);});};
-  tabs.addEventListener('click',e=>{const b=e.target.closest('[data-month]');if(b){select(b.dataset.month);b.scrollIntoView({block:"nearest",inline:"nearest",behavior:"smooth"});}});
-  document.getElementById('construction-albums').addEventListener('click',e=>{const a=e.target.closest('[data-action]');if(a){e.preventDefault();openLightbox('construction',Number(a.dataset.index),a.dataset.month);}});
-  select(SITE_DATA.media.construction[0].month);
-}
-/* ================= lightbox ================= */
-const lb={mode:null,index:null,opener:null,lotId:null,month:null,zoom:1,x:0,y:0,items:[],pointers:new Map(),gesture:null,settling:false,queued:0};
-function lightboxItems(){
-  if(lb.mode==='plan'){
-    const p=PLANS.find(p=>p.id===lb.lotId);
-    return p.plans.map(a=>({src:a.local_path,preview:ContentModel.previewPath(a),alt:ContentModel.planAlt(p,a.type),title:p.title+' · '+ContentModel.views[a.type],type:a.type,caption:p.meta+' · '+rub(p.price)+' · мебель приобретается отдельно'}));
+    return panes.get(index);
   }
-  const items=lb.mode==='gallery'?GALLERY:SITE_DATA.media.construction.find(m=>m.month===lb.month).images;
-  return items.map(m=>({...m,preview:m.src,src:m.variants.at(-1).src,caption:lb.mode==='gallery'?'Визуализация застройщика':'Фото строительства'}));
-}
-function lightboxCount(){return lb.items.length;}
-function lightboxTrack(offset=0){
-  document.getElementById('lightbox-track').style.transform=`translate3d(calc(-100% + ${offset}px),0,0)`;
-}
-function resetLightboxGesture(){
-  const image=document.getElementById('lightbox-image');
-  // Clear state before releasing capture: lostpointercapture can be synchronous.
-  const ids=[...lb.pointers.keys()];lb.pointers.clear();lb.gesture=null;
-  ids.forEach(id=>{if(image.hasPointerCapture(id))image.releasePointerCapture(id);});
-  image.classList.remove('is-dragging');
-}
-function cancelLightboxMotion(){
-  lb.queued=0;
-  lb.finish?.();
-  resetLightboxGesture();
-  lightboxTrack();
-}
-function openLightbox(mode,index,id){
-  lb.opener=document.activeElement;lb.mode=mode;lb.index=index;lb.lotId=mode==='plan'?id:null;lb.month=mode==='construction'?id:null;
-  lb.items=lightboxItems();lb.queued=0;
-  const overlay=document.getElementById('lightbox');overlay.hidden=false;overlay.classList.add('open');
-  lb.background=[...document.body.children].filter(el=>el!==overlay&&el.tagName!=='SCRIPT').map(el=>[el,el.inert]);lb.background.forEach(([el])=>el.inert=true);
-  lb.overflow=document.body.style.overflow;document.body.style.overflow='hidden';renderLightbox();document.getElementById('lightbox-close').focus();
-  if(mode==='plan')document.dispatchEvent(new Event('dom:plan-open'));
-}
-function closeLightbox(){
-  if(lb.index==null)return;
-  cancelLightboxMotion();
-  const overlay=document.getElementById('lightbox');overlay.classList.remove('open');overlay.hidden=true;
-  lb.background?.forEach(([el,inert])=>el.inert=inert);document.body.style.overflow=lb.overflow||'';
-  if(lb.opener?.isConnected)lb.opener.focus({preventScroll:true});lb.mode=null;lb.index=null;lb.items=[];
-  // Drop decoded full-size neighbours when the viewer is closed.
-  document.querySelectorAll('.lightbox-slide').forEach(slide=>{slide.style.backgroundImage='';const img=slide.querySelector('img');img.removeAttribute('src');img.removeAttribute('srcset');});
-}
-function applyZoom(){
-  lb.zoom=Math.max(1,Math.min(4,lb.zoom));
-  const box=document.getElementById('lightbox-image').getBoundingClientRect();
-  lb.x=Math.max(-box.width*(lb.zoom-1)/2,Math.min(box.width*(lb.zoom-1)/2,lb.x));lb.y=Math.max(-box.height*(lb.zoom-1)/2,Math.min(box.height*(lb.zoom-1)/2,lb.y));
-  const image=document.getElementById('lightbox-asset');
-  image.style.transform=`translate(${lb.x}px,${lb.y}px) scale(${lb.zoom})`;
-  image.parentElement.style.backgroundImage=lb.zoom>1?'none':`url("${lb.items[lb.index].preview}")`;
-  document.getElementById('zoom-reset').textContent=Math.round(lb.zoom*100)+'%';document.getElementById('zoom-out').disabled=lb.zoom===1;document.getElementById('zoom-in').disabled=lb.zoom===4;
-}
-function setLightboxSlide(slide,index,active){
-  const item=lb.items[(index+lightboxCount())%lightboxCount()],img=slide.querySelector('img');
-  if(active){img.id='lightbox-asset';slide.removeAttribute('aria-hidden');}else{img.removeAttribute('id');slide.setAttribute('aria-hidden','true');}
-  img.style.transform='';img.alt=active?(item.alt||item.title):'';
-  // The already loaded thumbnail remains visible while the prepared large variant decodes.
-  slide.style.backgroundImage=`url("${item.preview}")`;
-  if(item.srcset){img.srcset=item.srcset;img.sizes=Math.min(innerWidth,1100)+'px';}else{img.removeAttribute('srcset');img.removeAttribute('sizes');}
-  if(img.getAttribute('src')!==item.src)img.src=item.src;
-}
-function renderLightbox(preserveSlides=false){
-  if(lb.index==null)return;
-  const items=lb.items,item=items[lb.index],track=document.getElementById('lightbox-track');
-  // Clear the former active ID first, including after a slide rotation.
-  track.querySelectorAll('[id]').forEach(img=>img.removeAttribute('id'));
-  [...track.children].forEach((slide,i)=>{
-    if(!preserveSlides||i!==1)setLightboxSlide(slide,lb.index+i-1,i===1);
-    else {const img=slide.querySelector('img');img.id='lightbox-asset';img.alt=item.alt||item.title;img.style.transform='';slide.removeAttribute('aria-hidden');}
-  });
-  lightboxTrack();
-  document.getElementById('lightbox-title-text').textContent=item.title;document.getElementById('lightbox-position').textContent=(lb.index+1)+' из '+items.length;
-  document.getElementById('lightbox-caption').textContent=item.caption;
-  document.getElementById('lightbox').dataset.mode=lb.mode;
-  document.getElementById('lightbox-calc').hidden=lb.mode!=='plan';
-  for(const id of ['lightbox-prev','lightbox-next'])document.getElementById(id).disabled=items.length<2;
-  const variants=document.getElementById('lightbox-variants');variants.hidden=lb.mode!=='plan';
-  if(lb.mode==='plan'){
-    if(variants.children.length!==items.length)variants.innerHTML=items.map((m,i)=>`<button type="button" data-lb-view="${i}">${ContentModel.views[m.type]}</button>`).join('');
-    [...variants.children].forEach((b,i)=>b.setAttribute('aria-pressed',String(i===lb.index)));
-    state.planViews[lb.lotId]=item.type;
-    const card=document.querySelector(`[data-lot-id="${lb.lotId}"]`);
-    if(card){card.querySelector('img').src=item.preview;card.querySelector('img').alt=item.alt;card.querySelector('.plan-thumb').href=item.src;card.querySelectorAll('[data-plan-view]').forEach(v=>v.setAttribute('aria-pressed',String(v.dataset.planView===item.type)));}
-  }else variants.replaceChildren();
-  lb.zoom=1;lb.x=lb.y=0;applyZoom();
-}
-function settleLightbox(dir=0){
-  const track=document.getElementById('lightbox-track'),width=document.getElementById('lightbox-image').clientWidth;
-  lb.settling=true;
-  const finish=()=>{
-    if(lb.finish!==finish)return;
-    clearTimeout(lb.timer);track.removeEventListener('transitionend',ended);track.classList.remove('is-settling');
-    lb.finish=null;lb.settling=false;
-    if(dir){
-      // Rotate the decoded DOM node into the centre; never replace a visible frame.
-      if(dir>0)track.append(track.firstElementChild);else track.prepend(track.lastElementChild);
-      lb.index=(lb.index+dir+lightboxCount())%lightboxCount();renderLightbox(true);
-    }else lightboxTrack();
-    const next=Math.sign(lb.queued);lb.queued-=next;
-    if(next)lightboxNav(next);
-  };
-  const ended=e=>{if(e.target===track&&e.propertyName==='transform')finish();};
-  lb.finish=finish;
-  if(matchMedia('(prefers-reduced-motion: reduce)').matches){finish();return;}
-  // Commit the dragged position before adding the settling transition.
-  void track.offsetWidth;track.classList.add('is-settling');
-  track.addEventListener('transitionend',ended);
-  lightboxTrack(-dir*width);
-  lb.timer=setTimeout(finish,340);
-}
-function lightboxNav(dir){
-  if(lb.index==null||lightboxCount()<2)return;
-  if(lb.settling){lb.queued=Math.max(-3,Math.min(3,lb.queued+dir));return;}
-  resetLightboxGesture();lb.zoom=1;lb.x=lb.y=0;applyZoom();settleLightbox(dir);
-}
-function wireLightboxEvents(){
-  const overlay=document.getElementById('lightbox'),inner=document.getElementById('lightbox-inner'),image=document.getElementById('lightbox-image');
-  document.getElementById('lightbox-calc').addEventListener('click',()=>{const id=lb.lotId;closeLightbox();calcHere(PLANS.find(p=>p.id===id));});
-  overlay.addEventListener('click',closeLightbox);inner.addEventListener('click',e=>e.stopPropagation());document.getElementById('lightbox-close').addEventListener('click',closeLightbox);
-  document.getElementById('lightbox-prev').addEventListener('click',()=>lightboxNav(-1));document.getElementById('lightbox-next').addEventListener('click',()=>lightboxNav(1));
-  document.getElementById('lightbox-variants').addEventListener('click',e=>{const b=e.target.closest('[data-lb-view]');if(b){cancelLightboxMotion();lb.index=Number(b.dataset.lbView);renderLightbox();b.focus();}});
-  for(const [id,change] of [['zoom-in',.5],['zoom-out',-.5],['zoom-reset',0]])document.getElementById(id).addEventListener('click',()=>{cancelLightboxMotion();lb.zoom=change?lb.zoom+change:1;applyZoom();});
-  image.addEventListener('dblclick',()=>{if(performance.now()<(lb.suppressDoubleClickUntil||0))return;cancelLightboxMotion();lb.zoom=lb.zoom===1?2:1;applyZoom();});
-  document.addEventListener('keydown',e=>{
-    if(lb.index==null)return;
-    if(e.key==='Escape'){e.preventDefault();closeLightbox();return;}
-    if(e.key==='Tab'){const controls=[...overlay.querySelectorAll('button,a[href]')].filter(b=>!b.disabled&&b.getClientRects().length);const i=controls.indexOf(document.activeElement);e.preventDefault();controls[(i+(e.shiftKey?-1:1)+controls.length)%controls.length].focus();}
-    if(['ArrowLeft','ArrowRight','ArrowUp','ArrowDown','+','=','-','0'].includes(e.key))e.preventDefault();
-    if(e.key==='+'||e.key==='='||e.key==='-'||e.key==='0'){cancelLightboxMotion();lb.zoom=e.key==='0'?1:lb.zoom+(e.key==='-'?-.5:.5);applyZoom();}
-    else if(lb.zoom>1){if(e.key==='ArrowLeft')lb.x+=50;if(e.key==='ArrowRight')lb.x-=50;if(e.key==='ArrowUp')lb.y+=50;if(e.key==='ArrowDown')lb.y-=50;applyZoom();}
-    else if(e.key==='ArrowLeft')lightboxNav(-1);else if(e.key==='ArrowRight')lightboxNav(1);
-  });
-  const points=()=>[...lb.pointers.values()];
-  const midpoint=([a,b])=>({x:(a.x+b.x)/2,y:(a.y+b.y)/2});
-  const distance=([a,b])=>Math.hypot(a.x-b.x,a.y-b.y);
-  function startGesture(blockSwipe=false){
-    const ps=points();
-    if(ps.length>1){
-      const mid=midpoint(ps),rect=image.getBoundingClientRect();
-      lightboxTrack();
-      lb.gesture={kind:'pinch',distance:Math.max(1,distance(ps)),zoom:lb.zoom,panX:lb.x,panY:lb.y,mid,center:{x:rect.left+rect.width/2,y:rect.top+rect.height/2},blockSwipe:true};
-    }else if(ps.length){
-      const p=ps[0];lb.gesture={kind:lb.zoom>1||blockSwipe?'pan':'pending',x:p.x,y:p.y,panX:lb.x,panY:lb.y,dx:0,dy:0,samples:[{x:p.x,t:performance.now()}],blockSwipe};
-    }else lb.gesture=null;
-  }
-  image.addEventListener('pointerdown',e=>{
-    if(e.button!==0||lb.index==null)return;
-    lb.queued=0;lb.finish?.();
-    lb.pointers.set(e.pointerId,{x:e.clientX,y:e.clientY});image.setPointerCapture(e.pointerId);startGesture();
-  });
-  image.addEventListener('pointermove',e=>{
-    if(!lb.pointers.has(e.pointerId)||!lb.gesture)return;
-    lb.pointers.set(e.pointerId,{x:e.clientX,y:e.clientY});
-    const g=lb.gesture,ps=points();
-    if(ps.length>1){
-      const mid=midpoint(ps);lb.zoom=Math.max(1,Math.min(4,g.zoom*distance(ps)/g.distance));
-      const ratio=lb.zoom/g.zoom;
-      lb.x=(g.panX-(g.mid.x-g.center.x))*ratio+mid.x-g.center.x;
-      lb.y=(g.panY-(g.mid.y-g.center.y))*ratio+mid.y-g.center.y;applyZoom();
-    }else{
-      g.dx=e.clientX-g.x;g.dy=e.clientY-g.y;
-      if(g.kind==='pending'&&Math.hypot(g.dx,g.dy)>6)g.kind=Math.abs(g.dx)>Math.abs(g.dy)*1.1?'swipe':'vertical';
-      if(g.kind==='pan'){lb.x=g.panX+g.dx;lb.y=g.panY+g.dy;applyZoom();}
-      else if(g.kind==='swipe'){
-        // One frame at most; the adjacent frame always occupies the revealed area.
-        lightboxTrack(Math.max(-image.clientWidth,Math.min(image.clientWidth,g.dx)));
-        const t=performance.now();g.samples.push({x:e.clientX,t});g.samples=g.samples.filter(s=>s.t>=t-100);
+
+  function paint(p) {
+    pair.p=p;
+    const {from,to,dir,transition}=pair;
+    const [outgoing,incoming]=transition.frames(p,dir);
+    Object.assign(pane(from).style,outgoing);
+    Object.assign(pane(to).style,incoming);
+    layout?.(from,to,p);
+    if(transition.glint){
+      if(!reflection){
+        reflection=document.createElement('div');
+        reflection.className='reflection';
+        reflection.setAttribute('aria-hidden','true');
+        media.append(reflection);
       }
-      if(Math.hypot(g.dx,g.dy)>6)image.classList.add('is-dragging');
+      reflection.style.transform='translateX('+(dir*(p-.5)*134)+'%) skewX('+(-dir*11)+'deg)';
+      reflection.style.opacity=.56*Math.sin(Math.PI*p);
     }
-  });
-  function endPointer(e,cancelled=false){
-    if(!lb.pointers.has(e.pointerId))return;
-    const g=lb.gesture;
-    lb.pointers.delete(e.pointerId);
-    if(image.hasPointerCapture(e.pointerId))image.releasePointerCapture(e.pointerId);
-    image.classList.remove('is-dragging');
-    if(cancelled){resetLightboxGesture();if(lb.index!=null)settleLightbox();return;}
-    if(lb.pointers.size){startGesture(true);return;}
-    lb.gesture=null;
-    if(!g)return;
-    if(g.kind!=='pending')lb.suppressDoubleClickUntil=performance.now()+350;
-    if(g.kind==='swipe'){
-      const dx=e.clientX-g.x,dy=e.clientY-g.y,last=g.samples[0],velocity=last?(e.clientX-last.x)/Math.max(1,performance.now()-last.t):0;
-      const enough=Math.abs(dx)>image.clientWidth*.22||Math.abs(dx)>24&&Math.abs(velocity)>.45&&Math.sign(velocity)===Math.sign(dx);
-      settleLightbox(enough&&Math.abs(dx)>Math.abs(dy)*1.1?(dx<0?1:-1):0);
-    }else if(g.kind==='vertical'&&Math.abs(g.dy)>120&&Math.abs(g.dy)>Math.abs(g.dx)*1.2&&!g.blockSwipe)closeLightbox();
   }
-  image.addEventListener('pointerup',e=>endPointer(e));
-  image.addEventListener('pointercancel',e=>endPointer(e,true));
-  image.addEventListener('lostpointercapture',e=>{if(lb.pointers.has(e.pointerId))endPointer(e,true);});
-  let resizeFrame;
-  window.addEventListener('resize',()=>{if(lb.index==null)return;cancelLightboxMotion();cancelAnimationFrame(resizeFrame);resizeFrame=requestAnimationFrame(()=>{if(lb.index!=null){document.querySelectorAll('.lightbox-slide img[srcset]').forEach(img=>img.sizes=Math.min(innerWidth,1100)+'px');applyZoom();}});});
-  document.addEventListener('visibilitychange',()=>{if(document.hidden&&lb.index!=null)cancelLightboxMotion();});
-}
 
-
-/* ================= calculator ================= */
-// Presets reflect the published site content, not a bank eligibility decision.
-const MORTGAGE_PROGRAMS = ContentModel.mortgagePrograms;
-function updateAutomaticDownPayment(){
-  if(state.downMode!=='auto')return;
-  const range=document.getElementById('down-range');
-  state.downPct=ContentModel.minimumDownPayment(state.price,MORTGAGE_PROGRAMS[state.mortgageProgram],{min:ContentModel.downRange.min,max:Number(range.max),step:Number(range.step)}).value;
-}
-function mortgageContext(){
-  const program = MORTGAGE_PROGRAMS[state.mortgageProgram];
-  const range=document.getElementById('down-range');
-  const impossible=program&&!ContentModel.minimumDownPayment(state.price,program,{min:ContentModel.downRange.min,max:Number(range.max),step:Number(range.step)}).feasible;
-  const warning = program && calcNumbers().loanAmount > program.limit
-    ? `Сумма кредита превышает лимит программы ${rub(program.limit)}. Расчёт по ставке ${program.rate}% не означает её доступность на всю сумму. Комбинированная ипотека не моделируется; условия уточнит банк.${impossible?` Даже при взносе ${range.max}% кредит не укладывается в лимит программы.`:""}` : '';
-  return {program, title:program ? program.title : 'Индивидуальная ставка', warning};
-}
-function selectMortgageProgram(key){
-  const program = MORTGAGE_PROGRAMS[key];
-  state.mortgageProgram = key;
-  state.rate = program.rate;
-  state.downAdjustment='';
-  if(state.downMode==='auto')updateAutomaticDownPayment();
-  else if(state.downPct<program.minDown){
-    state.downPct=program.minDown;
-    state.downAdjustment=`Взнос повышен до ${program.minDown}% — минимум выбранной программы.`;
+  function stopFlight() {
+    if (!flight) return;
+    cancelAnimationFrame(flight.id);
+    flight=null;
   }
-  renderCalculator();
-  scrollToEl('calculator', 80);
-  document.getElementById('mortgage-program').focus({preventScroll:true});
-}
-function calcNumbers(){
-  const s = state;
-  const downPayment = s.price * s.downPct / 100;
-  const loanAmount = s.price - downPayment;
-  const monthlyRate = s.rate / 100 / 12;
-  const n = s.term * 12;
-  const payment = monthlyRate === 0 ? loanAmount / n : loanAmount * monthlyRate / (1 - Math.pow(1 + monthlyRate, -n));
-  const income = payment / 0.4;
-  return { downPayment, loanAmount, payment, income };
-}
-function renderCalculator(){
-  const s = state;
-  const { downPayment, loanAmount, payment, income } = calcNumbers();
-  const {program, title, warning} = mortgageContext();
-  document.getElementById('mortgage-program').textContent = title + (program ? ` · взнос от ${program.minDown}% · лимит ${rub(program.limit)}` : ' · расчёт на всю сумму');
-  const warningEl = document.getElementById('mortgage-warning');
-  warningEl.textContent = warning; warningEl.hidden = !warning;
-  document.getElementById('rate-range').value = s.rate;
-  document.getElementById('down-range').min = program ? program.minDown : 10;
-  document.getElementById('down-range').value = s.downPct;
-  document.getElementById('price-label').textContent = rub(s.price);
-  document.getElementById('down-label').textContent = s.downPct + '% · ' + rub(downPayment);
-  document.getElementById('down-mode').textContent = s.downAdjustment || (s.downMode==='auto' ? (program ? 'Взнос подобран автоматически по лимиту программы.' : 'Автоматически: минимальный взнос для расчёта.') : 'Ручная настройка: выбранный вами взнос.');
-  document.getElementById('down-auto').hidden = s.downMode==='auto';
-  document.getElementById('term-label').textContent = s.term + ' лет';
-  document.getElementById('rate-label').textContent = s.rate.toFixed(1) + '%';
-  document.getElementById('payment-label').textContent = rub(payment) + ' / мес';
-  document.getElementById('income-label').textContent = rub(income) + ' / мес';
-  document.getElementById('loan-label').textContent = rub(loanAmount);
 
-  const selectedPlan = s.selectedPlanId ? PLANS.find(p => p.id === s.selectedPlanId) : null;
-  document.getElementById('calc-thumb').classList.toggle('has-plan', !!selectedPlan);
-  document.getElementById('calc-thumb').innerHTML=selectedPlan?`<img src="${ContentModel.previewPath(selectedPlan.plans.find(p=>p.type===s.selectedPlanView))}" alt="${ContentModel.esc(ContentModel.planAlt(selectedPlan,s.selectedPlanView))}" width="120" height="100">`:'';
-  document.getElementById('calc-plan-kicker').textContent = selectedPlan ? 'Расчёт для объекта' : 'Произвольный расчёт';
-  document.getElementById('calc-plan-title').textContent = selectedPlan ? selectedPlan.title : 'Планировка не выбрана';
-  const metaEl = document.getElementById('calc-plan-meta');
-  if (selectedPlan) metaEl.textContent = selectedPlan.meta + ' · ' + rub(selectedPlan.price) + ' · ' + ContentModel.views[s.selectedPlanView];
-  else metaEl.innerHTML = 'Выберите планировку в разделе <a href="#plans" id="calc-goto-plans">«Планировки»</a> — цена подставится сюда';
-  document.getElementById('calc-plan-clear').hidden = !selectedPlan;
+  function display(from,to,dir) {
+    if (pair && pair.from===from && pair.to===to && pair.dir===dir) return;
+    pane(from);
+    if (to!==null) pane(to);
+    for (const [index,el] of panes) {
+      el.hidden=index!==from && index!==to;
+      el.classList.toggle('active',!el.hidden);
+      el.style.zIndex=index===from ? '1' : '';
+      el.inert=index!==current;
+      if (transitionFor) {
+        el.style.opacity=''; el.style.maskPosition=''; el.style.maskImage=''; el.style.maskSize='';
+      }
+      el.style.clipPath='';
+      el.style.transform='';
+    }
+    stage.classList.toggle('scene-moving',to!==null);
+    if(reflection)reflection.style.opacity=0;
+    if (to===null) {
+      pair=null;
+      resting=from;
+      settle?.(from);
+    } else {
+      pair={from,to,dir,p:0,transition:transitionFor()};
+      paint(0);
+    }
+  }
 
-  document.getElementById('pdf-label').textContent = s.pdfBusy ? 'Готовим PDF…' : 'Скачать расчёт';
-  document.getElementById('download-calc').classList.toggle('busy', s.pdfBusy);
-  document.getElementById('download-calc').disabled = s.pdfBusy;
-}
-function sendToForm(){
-  const s = state;
-  const selectedPlan = s.selectedPlanId ? PLANS.find(p => p.id === s.selectedPlanId) : null;
-  const { downPayment, payment } = calcNumbers();
-  const {title, warning} = mortgageContext();
-  state.planChoice = selectedPlan ? selectedPlan.category : (s.planChoice || 'unsure');
-  state.snapshot = {
-    kind: 'calc', kicker: 'Ваш расчёт', lotId:selectedPlan?.id||null, lotPrice:selectedPlan?.price||null, planView:selectedPlan?s.selectedPlanView:null, sourceUrl:selectedPlan?.source_url||null, snapshotDate:selectedPlan?.snapshot_date||SITE_DATA.snapshot_date,
-    calculation: {price:s.price, downPct:s.downPct, term:s.term, rate:s.rate, program:s.mortgageProgram},
-    planTitle: selectedPlan ? selectedPlan.title : '',
-    objectTitle: selectedPlan ? selectedPlan.title : 'Произвольный расчёт',
-    objectMeta: selectedPlan ? selectedPlan.meta + ' · '+ContentModel.views[s.selectedPlanView]+' · данные '+ContentModel.displayDate(selectedPlan.snapshot_date) : 'Планировка не выбрана — расчёт по указанной стоимости',
-    rows: [
-      { k: 'Программа', v: title },
-      { k: 'Стоимость', v: rub(s.price) },
-      { k: 'Первый взнос', v: s.downPct + '% · ' + rub(downPayment) },
-      { k: 'Срок / ставка', v: s.term + ' лет · ' + s.rate.toFixed(1) + '%' },
-      { k: 'Платёж', v: rub(payment) + ' / мес' },
-      ...(warning ? [{k:'Ограничение', v:warning}] : []),
-    ],
-  };
-  updateForm();
-  scrollToForm();
-  document.dispatchEvent(new Event('dom:mortgage-discuss'));
-}
-async function downloadCalc(){
-  if (state.pdfBusy) return;
-  if (CATALOG_VERSION) {
-    const status = document.getElementById('pdf-status');
-    try {
-      const response = await fetch('/', {method:'HEAD',cache:'no-store',signal:AbortSignal.timeout(5000)});
-      const selected = PLANS.find(lot => lot.id === state.selectedPlanId);
-      const currentStatus = response.headers.get('X-Dom-Catalog-Status');
-      if ((selected && selected.developer_availability !== 'InStock') || !response.ok
-          || response.headers.get('X-Dom-Catalog-Snapshot') !== CATALOG_VERSION
-          || currentStatus !== 'confirmed') throw Error('Catalog changed');
-    } catch {
-      status.hidden = false;
-      status.textContent = 'Обновите страницу и проверьте актуальность цен перед скачиванием расчёта.';
+  function select(index) {
+    if (current===index) return;
+    current=index;
+    for (const [i,el] of panes) el.inert=i!==current;
+    change(index);
+  }
+
+  function animateSelection(rollback=false) {
+    if (reduced.matches) {stopFlight();display(current,null);return;}
+    if (!pair) {
+      if (current===resting) return;
+      const forward=wrap(current-resting);
+      display(resting,current,forward<=count/2 ? 1 : -1);
+    }
+    // A third requested scene can follow either end of the current reveal.
+    // Finish the shorter leg without replacing a partly exposed photograph.
+    const end=current===pair.to ? 1 : current===pair.from ? 0 : (flight?.end ?? (pair.p>=.5 ? 1 : 0));
+    if (flight && flight.end===end) return;
+    stopFlight();
+    const start=pair.p;
+    const endpoint=end ? pair.to : pair.from;
+    const span=Math.abs(end-start);
+    const finish=()=>{
+      flight=null;
+      display(endpoint,null);
+      if (current!==endpoint) animateSelection();
+    };
+    if (span<.0001 || typeof requestAnimationFrame!=='function') {finish();return;}
+    // Light, framing and both exposures use the same progress, even after
+    // direction reversal. Interruptions retain the last actually painted pose.
+    const ms=pair.transition.duration;
+    const duration=rollback ? 170+250*Math.sqrt(span) : Math.max(130,ms*Math.pow(span,.62));
+    const ticket={end,id:0};
+    flight=ticket;
+    const began=performance.now();
+    function step(now){
+      if(flight!==ticket)return;
+      const t=Math.max(0,Math.min(1,(now-began)/duration));
+      if(t>=1){finish();return;}
+      const progress=rollback?1-(1-t)**3:curve(t);
+      paint(start+(end-start)*progress);
+      ticket.id=requestAnimationFrame(step);
+    }
+    ticket.id=requestAnimationFrame(step);
+  }
+
+  // cubic-bezier(.37,.08,.30,1), as in the original button transition
+  function curve(t){
+    const cubic=(x,a,b)=>3*(1-x)*(1-x)*x*a+3*(1-x)*x*x*b+x*x*x;
+    let lo=0,hi=1;
+    for(let i=0;i<13;i++){
+      const m=(lo+hi)/2;
+      if(cubic(m,.37,.30)<t)lo=m;else hi=m;
+    }
+    return cubic((lo+hi)/2,.08,1);
+  }
+
+  function beginDrag() {
+    stopFlight();
+    if (!pair) return {base:resting,offset:0};
+    if (current!==pair.from && current!==pair.to) select(pair.p<.5 ? pair.from : pair.to);
+    const from=current===pair.from;
+    return {base:current,offset:pair.dir*(from ? pair.p : pair.p-1),original:pair,side:from ? pair.dir : -pair.dir};
+  }
+
+  function neighbour(drag,dir) {
+    if (dir===drag.side) return drag.original.from===drag.base ? drag.original.to : drag.original.from;
+    return wrap(drag.base+dir);
+  }
+
+  function follow(drag,dx) {
+    if (reduced.matches) return;
+    const offset=drag.offset-dx/Math.max(1,media.offsetWidth)*gain;
+    const dir=Math.sign(offset);
+    if (!dir) {display(drag.base,null);return;}
+    const p=Math.min(1,Math.abs(offset));
+    if (dir===drag.side) {
+      const old=drag.original;
+      display(old.from,old.to,old.dir);
+      paint(old.from===drag.base ? p : 1-p);
+    } else {
+      display(drag.base,neighbour(drag,dir),dir);
+      paint(p);
+    }
+  }
+
+  function clearWheel() {
+    clearTimeout(wheelTimer);wheel=null;wheelSettling=false;
+  }
+  function go(index) {
+    clearWheel();
+    if (gesture && stage.hasPointerCapture(gesture.id)) stage.releasePointerCapture(gesture.id);
+    gesture=null;
+    stage.classList.remove("dragging");
+    select(wrap(index));
+    animateSelection();
+  }
+
+  // Once direction is clear, releasing slowly or holding still should not undo it.
+  const commitDistance = () => Math.max(14,Math.min(23,media.offsetWidth*.036));
+  function latch(g,dx) {
+    if(Math.abs(dx)>=commitDistance()) g.intent=Math.sign(dx);
+    else if(Math.abs(dx)<=7 || Math.sign(dx)!==g.intent) g.intent=0;
+  }
+  stage.addEventListener('pointerdown',event=>{
+    if (event.isPrimary && event.button===0) suppressClickUntil=0;
+    if (event.pointerType==='touch'&&!event.isPrimary&&gesture) {
+      end({pointerId:gesture.id,timeStamp:event.timeStamp},true);
       return;
     }
-  }
-  if (state.pdfBusy) return;
-  const s = state;
-  const selectedPlan = s.selectedPlanId ? PLANS.find(p => p.id === s.selectedPlanId) : null;
-  const { downPayment, loanAmount, payment, income } = calcNumbers();
-  const d = {
-    date: new Date().toLocaleDateString('ru-RU', { day: 'numeric', month: 'long', year: 'numeric' }),
-    program: mortgageContext().title, warning: mortgageContext().warning,
-    custom: !selectedPlan, lotId:selectedPlan?.id||null, sourceUrl:selectedPlan?.source_url||null,
-    objectTitle: selectedPlan ? selectedPlan.title : 'Произвольный расчёт',
-    objectMeta: selectedPlan ? selectedPlan.meta + ' · ' + ContentModel.views[s.selectedPlanView] + ' · данные '+ContentModel.displayDate(selectedPlan.snapshot_date) : 'Планировка не выбрана — расчёт по указанной стоимости',
-    price: rub(s.price), down: s.downPct + '% · ' + rub(downPayment), loan: rub(loanAmount),
-    term: s.term + ' лет', rate: s.rate.toFixed(1) + '%',
-    income: rub(income) + ' / мес', payment: rub(payment) + ' / мес',
-  };
-  const logo = new URL('assets/logo-cropped.webp', document.baseURI).href;
-  document.getElementById('pdf-status').hidden = true;
-  state.pdfBusy = true; renderCalculator();
-  makeCalcPdf(calcDocHtml(d, logo), 'Расчёт ипотеки — Дом у моря.pdf')
-    .catch(() => { const status = document.getElementById('pdf-status'); status.hidden = false; status.textContent = 'Не удалось создать PDF. Попробуйте ещё раз.'; })
-    .then(() => { state.pdfBusy = false; renderCalculator(); });
-}
-function wireCalculatorEvents(){
-  document.getElementById('price-range').addEventListener('input', e => {
-    state.price = Number(e.target.value); state.selectedPlanId = null; updateAutomaticDownPayment(); renderCalculator();
+    if (event.button!==0 || !event.isPrimary || event.target.closest('a,select,input,textarea,.quick') || (!swipeOnButtons && event.target.closest('button:not(.peek)'))) return;
+    if (wheel) animateSelection(true);
+    clearWheel();suppressClickUntil=0;
+    gesture={id:event.pointerId,x:event.clientX,y:event.clientY,dx:0,drag:null,intent:0};
   });
-  document.getElementById('down-range').addEventListener('input', e => {
-    state.downPct = Number(e.target.value); state.downMode='manual'; state.downAdjustment=''; renderCalculator();
-  });
-  document.getElementById('down-auto').addEventListener('click', () => {
-    state.downMode='auto'; state.downAdjustment=''; updateAutomaticDownPayment(); renderCalculator();
-    document.getElementById('down-range').focus({preventScroll:true});
-  });
-  document.getElementById('term-range').addEventListener('input', e => {
-    state.term = Number(e.target.value); renderCalculator();
-  });
-  document.getElementById('rate-range').addEventListener('input', e => {
-    state.rate = Number(e.target.value); state.mortgageProgram = null; updateAutomaticDownPayment(); renderCalculator();
-  });
-  document.getElementById('calc-plan-clear').addEventListener('click', e => {
-    e.preventDefault(); state.selectedPlanId = null; renderCalculator(); scrollToEl('plans', 80);
-  });
-  document.getElementById('calc-plan-meta').addEventListener('click', e => {
-    if (e.target.id === 'calc-goto-plans') { e.preventDefault(); scrollToEl('plans', 80); }
-  });
-  document.getElementById('send-to-form').addEventListener('click', e => { e.preventDefault(); sendToForm(); });
-  document.getElementById('download-calc').addEventListener('click', downloadCalc);
-}
-
-/* ================= pricing CTAs ================= */
-function wirePricingCtas(){
-  document.querySelectorAll('[data-mortgage-program]').forEach(link => link.addEventListener('click', e => {
-    e.preventDefault(); selectMortgageProgram(link.dataset.mortgageProgram);
-  }));
-  const fullpay = document.querySelector('[data-action="ask-fullpay"]');
-  fullpay.addEventListener('click', e => {
-    e.preventDefault();
-    openGenericRequest({ kind: 'full', kicker: 'Ваш запрос', objectTitle: '100% оплата', objectMeta: 'Запрос актуального прайса и условий при полной оплате' });
-  });
-}
-function openGenericRequest(req){
-  state.snapshot = req;
-  state.planChoice = req.planChoice || state.planChoice;
-  updateForm();
-  scrollToForm();
-}
-
-/* ================= contact form ================= */
-function createFieldEl(key){
-  const wrap = document.createElement('div');
-  wrap.className = 'opened-field';
-  wrap.dataset.field = key;
-  const label = FIELD_LABELS[key][0];
-  let bodyHtml = '';
-  if (key === 'plan') {
-    bodyHtml = `<select class="field-select" id="plan-select" name="plan" aria-label="Интересующая планировка">
-      <option value="" disabled>Выберите тип квартиры</option>
-      <option value="studio">Студия</option>
-      <option value="1k">1 спальня</option>
-      <option value="2k">2 спальни</option>
-      <option value="3k">3 спальни</option>
-      <option value="unsure">Пока не определился(-лась)</option>
-    </select>`;
-  } else if (key === 'email') {
-    bodyHtml = `<input class="field-input" id="email-input" aria-label="E-mail" aria-describedby="email-error" type="email" maxlength="254" autocomplete="email" name="email" placeholder="пришлём подборку и прайс">
-      <div class="field-error" id="email-error" hidden>Проверьте адрес — похоже, в нём опечатка</div>`;
-  } else if (key === 'channel') {
-    bodyHtml = `<div class="chip-row" id="channel-chips">${CHANNELS.map(c => `<button type="button" class="chip" data-chip-group="channel" data-chip-value="${c}">${c}</button>`).join('')}</div>`;
-  } else if (key === 'time') {
-    bodyHtml = `<div class="chip-row" id="time-chips">${CALL_TIMES.map(t => `<button type="button" class="chip" data-chip-group="time" data-chip-value="${t[0]}">${t[1]}</button>`).join('')}</div>`;
-  }
-  wrap.innerHTML = `<div class="opened-field-head"><span class="field-label-text">${label}</span><button type="button" class="drop-field-btn" data-field="${key}">не указывать</button></div>${bodyHtml}`;
-  return wrap;
-}
-function openField(key){
-  if (state.opts.includes(key)) return;
-  state.opts.push(key);
-  updateForm();
-}
-function closeField(key){
-  state.opts = state.opts.filter(k => k !== key);
-  Object.assign(state, FIELD_RESETS[key]);
-  updateForm();
-}
-function syncOpenedFields(){
-  const container = document.getElementById('opened-fields-container');
-  const locked = planLockedActive();
-  const wanted = state.opts.filter(k => !(k === 'plan' && locked));
-  container.hidden = wanted.length === 0;
-  Array.from(container.children).forEach(el => {
-    if (!wanted.includes(el.dataset.field)) el.remove();
-  });
-  wanted.forEach(key => {
-    let el = container.querySelector('[data-field="' + key + '"]');
-    if (!el) {
-      el = createFieldEl(key);
-      if (key === 'plan') el.querySelector('select').value = state.planChoice || '';
-      if (key === 'email') el.querySelector('input').value = state.email || '';
+  stage.addEventListener('pointermove',event=>{
+    if (!gesture || gesture.id!==event.pointerId) return;
+    if (event.pointerType==='mouse' && event.buttons===0) {end(event,false,gesture.dx);return;}
+    const dx=event.clientX-gesture.x,dy=event.clientY-gesture.y;
+    if (!gesture.drag) {
+      if (Math.abs(dy)>=9 && Math.abs(dy)>Math.abs(dx)*1.2) {gesture=null;return;}
+      if (Math.abs(dx)<8 || Math.abs(dx)<1.25*Math.abs(dy)) return;
+      gesture.drag=beginDrag();
+      stage.setPointerCapture(event.pointerId);
     }
-    container.appendChild(el);
+    stage.classList.add("dragging");
+    gesture.dx=dx;
+    latch(gesture,dx);
+    follow(gesture.drag,dx);
+    event.preventDefault();
   });
-}
-function renderMoreFieldsRow(){
-  const row = document.getElementById('more-fields-row');
-  const locked = planLockedActive();
-  const remaining = FIELD_ORDER.filter(k => !state.opts.includes(k) && !(k === 'plan' && locked));
-  const label = 'Дополнительно';
-  const sig = label + '|' + remaining.join(',');
-  if (row.dataset.sig === sig) return; // avoid rebuilding mid-click (blur on another field would destroy the button being clicked)
-  row.dataset.sig = sig;
-  if (remaining.length === 0) { row.hidden = true; row.innerHTML = ''; return; }
-  row.hidden = false;
-  row.innerHTML = `<span>${label}</span>` + remaining.map((k, i) =>
-    `<button type="button" class="more-field-btn" data-field="${k}">${({plan:'Планировка',email:'E-mail',channel:'Связь',time:'Время'})[k]}</button>`
-  ).join('');
-}
-function renderSnapshot(){
-  const slot = document.getElementById('snapshot-slot');
-  const snap = state.snapshot;
-  const sig = JSON.stringify(snap);
-  if (slot.dataset.sig === sig) return; // avoid rebuilding mid-click on "убрать"
-  slot.dataset.sig = sig;
-  if (!snap) { slot.hidden = true; slot.innerHTML = ''; return; }
-  slot.hidden = false;
-  const rows = snap.rows || [];
-  slot.innerHTML = `<div class="snap-card">
-    <div class="snap-head">
-      <div class="snap-body">
-        <div class="snap-kicker">${snap.kicker || ''}</div>
-        <div class="snap-title">${snap.objectTitle || ''}</div>
-        <div class="snap-meta">${snap.objectMeta || ''}</div>
-      </div>
-      <button type="button" class="snap-remove" id="snapshot-remove-btn" aria-label="Убрать запрос">убрать</button>
-    </div>
-    ${rows.length ? `<div class="snap-rows">${rows.map(r => `<div><div class="snap-row-k">${r.k}</div><div class="snap-row-v">${r.v}</div></div>`).join('')}</div>` : ''}
-  </div>`;
-}
-function renderPlanLocked(){
-  const locked = planLockedActive();
-  const slot = document.getElementById('plan-locked-slot');
-  slot.hidden = true; // The selected object is already shown once in the compact snapshot.
-  if (locked) {
-    document.getElementById('plan-locked-value').textContent = snapPlanTitle();
-    document.getElementById('plan-locked-note').textContent = state.snapshot.kind === 'calc' ? 'из вашего расчёта' : 'из вашего запроса';
+  function end(event,cancelled,lastDistance) {
+    if (!gesture || gesture.id!==event.pointerId) return;
+    const g=gesture;gesture=null;
+    stage.classList.remove("dragging");
+    if (!g.drag) {
+      // A short flick may be coalesced into down/up with no intermediate move.
+      const x=event.clientX-g.x, y=event.clientY-g.y;
+      if(cancelled || Math.abs(x)<commitDistance() || !(Math.abs(x)>1.25*Math.abs(y)))return;
+      g.drag=beginDrag();
+    }
+    if (stage.hasPointerCapture(event.pointerId)) stage.releasePointerCapture(event.pointerId);
+    suppressClickUntil=performance.now()+350;
+
+    // A capture-loss event can have no position, and a mousemove without
+    // buttons may arrive after release. Only trust the held part of the drag.
+    const dx=lastDistance ?? (cancelled ? g.dx : event.clientX-g.x);
+    if (dx!==g.dx) follow(g.drag,dx);
+    latch(g,dx);
+    const complete=!cancelled && !!g.intent;
+    let target=g.drag.base;
+    if (complete) target=neighbour(g.drag,-g.intent);
+    select(target);
+    animateSelection(!complete);
   }
+  stage.addEventListener('pointerup',event=>end(event,false));
+  stage.addEventListener('pointercancel',event=>end(event,true));
+  stage.addEventListener('lostpointercapture',event=>{
+    // The touch target's lost capture bubbles when the stage takes ownership.
+    if (event.target===stage && gesture && gesture.drag) end(event,event.pointerType!=='mouse' || event.buttons!==0,gesture.dx);
+  });
+  stage.addEventListener('click',event=>{
+    if (event.detail!==0 && performance.now()<suppressClickUntil) {
+      event.preventDefault();event.stopImmediatePropagation();
+    }
+  },true);
+  stage.addEventListener('wheel',event=>{
+    if (event.target.closest('.quick,select,input') || gesture || event.ctrlKey || event.metaKey || event.shiftKey || Math.abs(event.deltaX)<1 || Math.abs(event.deltaX)<=Math.abs(event.deltaY)*1.45) return;
+    event.preventDefault();
+    clearTimeout(wheelTimer);
+    if (!wheelSettling) {
+      if (!wheel) wheel={drag:beginDrag(),dx:0};
+      const unit=event.deltaMode===1 ? 16 : event.deltaMode===2 ? media.offsetWidth : 1;
+      wheel.dx-=event.deltaX*unit;
+      follow(wheel.drag,wheel.dx);
+      if (Math.abs(wheel.dx)>=Math.max(32,commitDistance())) {
+        select(neighbour(wheel.drag,wheel.dx<0 ? 1 : -1));
+        animateSelection();wheel=null;wheelSettling=true;
+      }
+    }
+    wheelTimer=setTimeout(()=>{
+      if (wheel) animateSelection(true);
+      clearWheel();
+    },160);
+  },{passive:false});
+  stage.addEventListener('dragstart',event=>event.preventDefault());
+  stage.addEventListener('keydown',event=>{
+    if(event.target.closest('input,select,textarea'))return;
+    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || !['ArrowLeft','ArrowRight'].includes(event.key)) return;
+    event.preventDefault();go(current+(event.key==='ArrowRight' ? 1 : -1));
+  });
+  stage.tabIndex=0;
+  change(current);
+  display(current,null);
+  return {go, destroy(){clearWheel();stopFlight();}};
 }
-function renderFormTitleSub(){
-  const snap = state.snapshot;
-  const snapKind = snap ? snap.kind : null;
-  const titleEl = document.getElementById('form-title');
-  const subEl = document.getElementById('form-sub');
-  if (!titleEl) return;
-  titleEl.textContent = snapKind === 'calc' ? 'Обсудим ваш расчёт' : (snap ? 'Обсудим ваш запрос' : 'Как с вами связаться');
-  subEl.textContent = 'Оставьте контакты и добавьте пожелания к квартире.';
+
+const tideLabel='<svg aria-hidden="true" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><g><path d="M8 16a8 8 0 1 1 16 0M16 1v2M4 6l2 2M28 6l-2 2"/></g><path d="M2 19q3.5-3 7 0t7 0 7 0 7 0M5 24q3-2.7 6 0t6 0 6 0 5 0M11 28q3-2 6 0t5 0"/></svg><span>Оставить заявку</span>'
+const $=q=>document.querySelector(q), $$=q=>Array.from(document.querySelectorAll(q)), dlg=$('dialog:has(article)'), body=document.body
+const num=n=>String(n).padStart(2,'0'),money=n=>Math.round(n).toLocaleString('ru-RU')+' ₽',area=f=>String(f.area_m2).replace('.',',')+' м²'
+const home='assets/hero-desktop.webp', arch='assets/architecture.webp',coast='assets/location.webp', sunset='assets/cta.webp'
+const labels=['Студия','1 спальня','2 спальни','3 спальни']
+const rooms=[['Гостиная','living','Останется выбрать диван и повесить шторы. Обои, ламинат, натяжной потолок, розетки и выключатели предусмотрены в проекте отделки.'],['Кухня','kitchen','На полу ламинат, на стенах обои. Для бытовой техники подготовят выводы.'],['Прихожая','hall','Металлическая входная дверь, межкомнатные двери и готовые покрытия пола и стен.'],['Санузел','bath','На полу плитка, на стенах плитка и краска. Потолок натяжной. В квартире предусмотрен бойлер.']].map(([n,k,d])=>[artwork[k],n,d])
+const points=places
+const scenes=[[home,'Первая линия','top'],[arch,'Архитектура','about'],[coast,'У моря','place'],[rooms[0][0],'Интерьеры','finish'],[sunset,'Закат','contacts']]
+let seaOnly=false, exactFloor=0,scene=0,room=0,point=0,g=0,month=0,shot=0,filter=-1,budget=20,floorMin=2,sorted='price_rub',size=6,selected=flats[0],rate=6,years=20,down=30,light=[],li=0
+const months=Object.keys(albums)
+const altFor=(src,fallback)=>data.imageAlt[src.replace(/-640\.webp$/, '-1000.webp')]||fallback
+const planDescription=f=>ContentModel.planAlt(f,f.plans[planIndex(f)].type)
+const photo=(src,alt='',cls='')=>`<img class="${cls}" ${src.endsWith('.preview.webp')?'width="400" height="300"':''} src="${ContentModel.esc(src)}" loading="lazy" alt="${ContentModel.esc(alt?altFor(src,alt):'')}">`
+const reduced=()=>matchMedia('(prefers-reduced-motion: reduce)').matches
+const icon=(key)=>`<i class="ic ic-${key}" aria-hidden="true"></i>`
+const control=(key,label,action,n=0,cls='')=>`<button class="tool ${cls}" aria-label="${label}" title="${label}" data-do="${action}" data-id="${n}">${icon(key)}</button>`
+const controls=(k,i,n)=>`<div class="controls">${control('prev','Назад',k,-1)}<span aria-live="polite">${num(i+1)} / ${num(n)}</span>${control('next','Далее',k,1)}</div>`
+const btn=(a,t,c='',val='')=>`<button type="button" data-do="${a}" data-id="${val}" class="${c}">${t}</button>`
+let effect=0, serial=0, face=0, intent=false,detailsOpen=false, favoritesOnly=false
+const likes=new Set()
+function menu(){
+ const active=$$('section').filter(el=>el.getBoundingClientRect().top<=innerHeight*.39).pop()?.id
+ const feature=arch
+ const item=(key)=>key==='remote'?btn('remoteInfo','Покупка онлайн'):jump(key,groups[key],key===active?'current':'')
+ show(`<div class="navphoto">${photo(feature,'')}<div>${jump('top',seaBrand,'brand')}<p>Мариуполь<br>пр. Адмирала Лунина, 25</p></div></div>
+ <div class="directory">
+ <div class="navtitle">${jump('top',seaBrand,'brand')}<span class="navCity">Мариуполь</span></div>
+ <div class="navmain">${order().filter(k=>['about','plans','pricing','gallery','place','finish'].includes(k)).map(item).join('')}</div>
+ <div class="navmore">${['rental','progress','remote','developer','faq','contacts'].map(item).join('')}</div>
+ <div class="navfoot">${callLink}${btn('lead',tideLabel,'pill navbook tide')}</div></div>`,'navdlg')
 }
-function updateForm(){
-  const s = state;
-  const phoneOk = /^\+7 \(\d{3}\) \d{3}-\d{2}-\d{2}$/.test(s.phone);
-  const emailBad = !!s.email && !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(s.email);
-  const nameOk = !!s.name.trim() && s.name.trim().length <= 80 && !/[\p{C}<>]/u.test(s.name);
-  const formReady = !!(nameOk && phoneOk && s.consent && !emailBad);
-
-  const nameErr = !!s.blurred.name && !nameOk;
-  document.getElementById('name-input').classList.toggle('error', nameErr);
-  document.getElementById('name-input').setAttribute('aria-invalid', String(nameErr));
-  document.getElementById('name-error').hidden = !nameErr;
-
-  const phoneErr = !!s.blurred.phone && !phoneOk;
-  document.getElementById('phone-input').classList.toggle('error', phoneErr);
-  document.getElementById('phone-input').setAttribute('aria-invalid', String(phoneErr));
-  document.getElementById('phone-error').hidden = !phoneErr;
-  const consentErr=!!s.blurred.consent&&!s.consent;
-  document.getElementById('consent-input').setAttribute('aria-invalid',String(consentErr));
-  document.getElementById('consent-error').hidden=!consentErr;
-
-  syncOpenedFields();
-
-  const emailInput = document.getElementById('email-input');
-  if (emailInput) {
-    const showErr = emailBad && !!s.blurred.email;
-    emailInput.classList.toggle('error', showErr);
-    emailInput.setAttribute('aria-invalid', String(showErr));
-    const err = document.getElementById('email-error');
-    if (err) err.hidden = !showErr;
-  }
-  const planSelect = document.getElementById('plan-select');
-  if (planSelect) planSelect.classList.toggle('chosen', !!s.planChoice);
-  document.querySelectorAll('#channel-chips .chip').forEach(b => { b.classList.toggle('active', b.dataset.chipValue === s.channel); b.setAttribute('aria-pressed', String(b.dataset.chipValue === s.channel)); });
-  document.querySelectorAll('#time-chips .chip').forEach(b => { b.classList.toggle('active', b.dataset.chipValue === s.callTime); b.setAttribute('aria-pressed', String(b.dataset.chipValue === s.callTime)); });
-
-  renderMoreFieldsRow();
-  renderPlanLocked();
-  renderSnapshot();
-  renderFormTitleSub();
-
-  const btn = document.getElementById('submit-btn');
-  btn.classList.toggle('ready', formReady);
-  btn.disabled = !formReady || !s.formEnabled || s.formBusy;
-  btn.textContent = s.formBusy ? 'Отправляем…' : 'Отправить заявку';
-  document.getElementById('request-form').setAttribute('aria-busy', String(s.formBusy));
-
+function galleryPane(i){
+ const el=panel(photo(gallery[i][0],gallery[i][1]),[2,3,7].includes(i)?'portrait':'landscape')
+ if(el.classList.contains('portrait'))el.style.setProperty('--tone','url("'+new URL(gallery[i][0],document.baseURI).href+'")')
+ return el
 }
-function handlePhoneInput(e){
-  const el = e.target;
-  const caret = el.selectionStart == null ? el.value.length : el.selectionStart;
-  let head = el.value.slice(0, caret).replace(/\D/g, '');
-  if (head.startsWith('8')) head = '7' + head.slice(1);
-  else if (!head.startsWith('7')) head = '7' + head;
-  const digitsBefore = head.length;
-  const formatted = formatRuPhone(el.value);
-  let seen = 0, pos = formatted.length;
-  for (let i = 0; i < formatted.length; i++) {
-    if (/\d/.test(formatted[i])) seen++;
-    if (seen === digitsBefore) { pos = i + 1; break; }
-  }
-  if (!formatted) pos = 0;
-  el.value = formatted;
-  try { el.setSelectionRange(pos, pos); } catch (err) {}
-  state.phone = formatted;
-  updateForm();
+function progress(){let m=months[month],pics=albums[m],one=pics[shot];return `${tag('Фотоотчёт · '+m)}<div class="heading"><h2>Ход строительства</h2>${controls('month',month,months.length)}</div><div class="timeline">${months.map((t,i)=>btn('time',t.split(' ')[0],month===i?'on':'',i)).join('')}</div>
+<div class="milestone"><h3>${diary[month][0]}</h3><p>${diary[month][1]}</p></div><div class="report" data-swipe="shot"><div class="viewer">${photo(one[0],one[1])}${control('zoom','Открыть фото строительства','build',0,'enlarge')}</div><div><div class="storytext" aria-live="polite"><h3>${one[1]}</h3><p>${one[2]}</p></div><div class="thumbnails">${pics.map(([src,t],i)=>btn('thumb',photo(src.replace('-1000','-640'),t),shot===i?'active':'',i)).join('')}</div>${controls('shot',shot,pics.length)}</div></div>`}
+let coverDeck,galleryDeck,lightDeck,roomDeck
+const still={get matches(){return reduced()||effect===4}}
+function panel(markup,cls=''){
+ const el=document.createElement('div')
+ el.className=cls
+ el.innerHTML=markup
+ for(const img of el.querySelectorAll('img')){img.draggable=false;if(!img.hasAttribute('loading'))img.loading='eager'}
+ return el
 }
-async function handleSubmit(){
-  if (state.formBusy) return;
-  const phoneOk = /^\+7 \(\d{3}\) \d{3}-\d{2}-\d{2}$/.test(state.phone);
-  const emailBad = !!state.email && !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(state.email);
-  const formReady = !!(state.name.trim() && state.name.trim().length <= 80 && !/[\p{C}<>]/u.test(state.name) && phoneOk && state.consent && !emailBad);
-  if (!formReady) {
-    state.blurred = { name: true, phone: true, email: true, consent: true };
-    updateForm();
-    document.querySelector('#request-form [aria-invalid="true"]')?.focus();
-    return;
+// One timed sequence per scene, shared by arrows, dragging, keyboard and wheel.
+function transition(kind){
+ if(kind==='room')return {duration:570,frames:(p,d)=>[{opacity:1-p,transform:'scale('+(1+.028*p)+')'},{opacity:1,transform:'scale('+(1+.025*(1-p))+')'}]}
+ if((kind==='gallery'||kind==='tour')&&!effect)return {duration:835,frames(p,d){
+  const edge=(d>0?100:0)-d*100*p,side=d>0?0:100
+  const peak=Math.sin(Math.PI*p)*4.1*d,curve=[]
+  for(let n=0;n<=32;n++)curve.push((edge+peak*Math.sin(n*Math.PI/16))+'% '+(n*3.125)+'%')
+  return [{clipPath:'polygon('+side+'% 0,'+curve.join(',')+','+side+'% 100%)',transform:'none'},
+    {transform:'scale('+(1+.058*(1-p))+') translateX('+(d*2.6*(1-p))+'%)'}]
+ }}
+ if(kind==='light')return {duration:300,frames:p=>[{opacity:1-p},{opacity:1}]}
+ const mode=kind==='cover'?1:effect
+ return {glint:mode===1,duration:[0,2100,1720,1950][mode],frames(p,d){
+  // The travelling edge is the only area where both exposures are visible.
+  const wipe=(angle,x,w)=>'linear-gradient('+angle+'deg,transparent '+(x-w)+'%,#000 '+(x+w)+'%)'
+  if(mode===2)return [
+   {transform:'perspective(1250px) translateX('+(d*10*p)+'%) rotateY('+(d*11*p)+'deg)',
+    maskImage:wipe(d>0?90:270,110*p-5,5)},
+   {transform:'perspective(1250px) rotateY('+(-d*4*(1-p))+'deg) scale('+(1+.06*(1-p))+')'}]
+  if(mode===3){
+   const radius=144*p-12
+   return [{maskImage:'radial-gradient(ellipse farthest-corner at '+(d>0?'30% 82%':'70% 82%')+',transparent '+(radius-12)+'%,#000 '+(radius+12)+'%)'},{opacity:1}]
   }
-  const status = document.getElementById('form-status');
-  status.hidden = false;
-  if (!state.formEnabled) {
-    status.textContent = 'Приём заявок через форму временно выключен. Данные не отправлены. Позвоните +7 (952) 956-88-75 или напишите info@anyara.ru.';
-    status.focus();
-    return;
+  return [{maskImage:wipe(d>0?101:259,118*p-9,9)},{opacity:1}]
+ }}
+}
+function mountDeck(kind,stage,media,list,initial,render,change){
+ stage.classList.add('swipable')
+ if(list.length<2){stage.classList.remove('swipable');media.append(render(initial));change(initial);return null}
+ const drawings=list[0][0].endsWith('.svg')
+ // Warm only the neighbours, when the visitor is close to this gallery.
+ let nearby=!window.IntersectionObserver,position=initial
+ const warm=()=>{
+  if(kind==='cover'||!nearby||drawings||navigator.connection?.saveData)return
+  for(const n of [-1,1]){
+   const j=(position+n+list.length)%list.length
+   const img=new Image()
+   img.fetchPriority='low'
+   img.src=kind==='cover'&&j===0&&innerWidth<=1000?'assets/hero-tablet.webp':list[j][0]
   }
-  const payload = {name:state.name.trim(), phone:'+' + state.phone.replace(/\D/g, ''), consent:true,
-    consentVersion:'2026-12-16', lotId:state.snapshot?.lotId || '', category:state.planChoice || '',
-    requestKind:state.snapshot?.kind || 'general', planView:state.snapshot?.planView || '',
-    email:state.email.trim(), channel:state.channel, callTime:state.callTime,
-    website:document.getElementById('website-input').value};
-  if (state.snapshot?.lotId) payload.lotPrice = state.snapshot.lotPrice;
-  if (state.snapshot?.calculation) payload.calculation = state.snapshot.calculation;
-  if (state.snapshot?.lotId || state.snapshot?.calculation) payload.catalogVersion = CATALOG_VERSION;
-  const serialized = JSON.stringify(payload);
-  // Retain only in this tab; retry after a lost response uses exactly the same key.
-  if (!state.formAttempt || state.formAttempt.payload !== serialized) state.formAttempt = {payload:serialized,key:crypto.randomUUID()};
-  const attempt = state.formAttempt;
-  state.formBusy = true;
-  updateForm();
-  status.textContent = 'Передаём запрос на обработку…';
-  const captcha = await import('./lead-captcha.js').catch(() => null);
-  let failureMessage = 'Ответ сервера не подтвердил приём. Позвоните или напишите агентству.';
-  try {
+ }
+ const observer=nearby?null:new IntersectionObserver(entries=>{
+   if(entries.some(entry=>entry.isIntersecting)){nearby=true;observer.disconnect();warm()}
+ },{rootMargin:'500px'})
+ observer?.observe(stage)
+ const deck=createSceneDeck({stage,media,count:list.length,initial,render,
+  change(i){position=i;change(i);warm()},reduced:drawings?{matches:true}:still,
+  swipeOnButtons:kind==='gallery'||kind==='room',transitionFor:()=>transition(kind)})
+ return {go:deck.go,destroy(){observer?.disconnect();deck.destroy()}}
+}
+function initDecks(){
+ const coverStage=$('#top')
+ coverDeck=mountDeck('cover',coverStage,$('.heroTrack'),scenes,scene,i=>(i===0&&$('.heroTrack .original'))||panel(
+  '<picture>'+(i?'':'<source media="(max-width:540px)" srcset="assets/hero-mobile.webp"><source media="(max-width:1000px)" srcset="assets/hero-tablet.webp">')+
+  '<img class="back" '+(i?'':'fetchpriority="high"')+' src="'+scenes[i][0]+'" alt="'+ContentModel.esc(altFor(scenes[i][0],scenes[i][1]))+'"></picture>',i?'':'original'),i=>{
+   scene=i
+   if($('#reel')){
+    const next=$('#reel .nextpic'),j=(i+1)%scenes.length
+    next.querySelector('img').src=scenes[j][0]
+    next.querySelector('span').innerHTML='Далее · '+num(j+1)+' / 05<br><b>'+scenes[j][1]+'</b>'
+   }
+   if($('.miniReel span'))$('.miniReel span').textContent=num(i+1)+' / 05'
+  })
+ const finishStage=$('#finish');finishStage.setAttribute('aria-label','Чистовая отделка')
+ roomDeck=mountDeck('room',finishStage,$('.roomTrack'),rooms,room,i=>{const el=panel(photo(rooms[i][0],rooms[i][1]));el.style.setProperty('--room-bg','url('+new URL(rooms[i][0],document.baseURI).href+')');return el},i=>{
+   room=i
+   $$('#finish .roomnav button').forEach((b,j)=>{b.setAttribute('aria-pressed',j===i);b.classList.toggle('on',j===i)})
+   $$('#finish .roomCopy p').forEach((el,j)=>el.setAttribute('aria-hidden',i!==j))
+ })
+ const stage=$('#gallery .spread')
+ galleryDeck=mountDeck('gallery',stage,stage.querySelector('.folioTrack'),gallery,g,galleryPane,i=>{
+   g=i
+   $$('#gallery [data-do=angle]').forEach((el,k)=>el.setAttribute('aria-pressed',k===i))
+   stage.querySelector('.enlarge').dataset.id=i
+   $('#gallery .frameNo').firstChild.nodeValue=num(i+1)+' '
+   $('#gallery .caption h3').textContent=gallery[i][1]
+   $('#gallery .caption p').textContent=gallery[i][2]
+ })
+}
+function lightbox(items,i){
+ light=items;li=i
+ show(`<div><div class="viewer" role="group" aria-label="Фотографии крупным планом"></div><div class="heading">${items[i][0].endsWith('.svg')?btn('backplan','К квартире','line'):''}<div aria-live="polite"><b></b><p></p></div>${controls('light',i,items.length)}</div></div>`,'light')
+ const stage=$('.light .viewer')
+ lightDeck=mountDeck(items===gallery?'tour':items===rooms?'room':'light',stage,stage,items,i,j=>panel(photo(items[j][0],items[j][3]||items[j][1])),j=>{
+  li=j
+  $('.light .heading b').textContent=items[j][1]
+  $('.light .heading p').textContent=items[j][2]||''
+  $('.light .controls span').textContent=num(j+1)+' / '+num(items.length)
+ })
+}
+function closeDeck(){lightDeck?.destroy();lightDeck=null}
+dlg.addEventListener('close',()=>{if(!dlg.open)closeDeck()})
+function capture(box){
+ const img=box?.querySelector('img')
+ if(!img)return null
+ const style=getComputedStyle(img)
+ return {src:img.currentSrc||img.src,fit:style.objectFit,position:style.objectPosition,background:getComputedStyle(box).backgroundColor}
+}
+function film(box,past,dir=1,context='preview'){
+ if(!past||!box||reduced()||effect===4||!box.animate)return
+ const target=box.querySelector('img')
+ if(!target||target.src===past.src||target.currentSrc===past.src)return
+ const duration={finish:680,progress:320}[context]||260
+ const overlay=document.createElement('div')
+ overlay.className='exposure'
+ const old=new Image()
+ old.alt='';old.src=past.src
+ Object.assign(old.style,{objectFit:past.fit,objectPosition:past.position,backgroundColor:past.background})
+ overlay.append(old)
+ box.insertBefore(overlay,target.nextSibling)
+ const id=++serial
+ box.dataset.cut=id
+ function run(){
+ if(!overlay.isConnected||box.dataset.cut!=id){overlay.remove();return}
+ const ease='cubic-bezier(.42,0,.24,1)',settings={duration,easing:ease,fill:'both'}
+ const fade=overlay.animate([{opacity:1},{opacity:0}],settings)
+ fade.onfinish=()=>overlay.remove()
+ }
+ target.loading='eager'
+ target.decode().then(run,()=>overlay.remove())
+}
+function repaint(id,dir=1,context=id){
+ const e=$('#'+id),q=id==='finish'?'.finishframe':'.viewer'
+ const past=capture(e.querySelector(q))
+ const last=document.activeElement, key=e.contains(last)&&last.dataset.do?[last.dataset.do,last.dataset.id]:null
+ e.innerHTML=sections[id]()
+ film(e.querySelector(q),past,dir,context)
+ if(key)e.querySelector('[data-do="'+key[0]+'"][data-id="'+key[1]+'"]')?.focus({preventScroll:true})
+}
+const opts=(id,name,items,val)=>`<label>${name}<select id="${id}">${items.map(([n,t])=>`<option value="${n}" ${n==val?'selected':''}>${t}</option>`).join('')}</select></label>`
+const taste=f=>btn('fav',icon('heart')+'<span class="sr">'+(likes.has(f.number)?'Убрать из избранного':'В избранное')+'</span>','save '+(likes.has(f.number)?'liked':''),f.number)
+const hasSea=f=>f.features.includes('Вид на море')
+const planIndex=f=>Math.max(0,f.plans.findIndex(p=>p.type==='unfurnished'))
+const cleanPlan=f=>f.plans[planIndex(f)].local_path.replace('.svg','.preview.webp')
+const detailsArt=[
+['Чистовая отделка','Чистовая отделка','M5 5h24a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2ZM31 10h5v11H17v5M14.5 26h5v10h-5z M10 5v6M14 5v3'],
+['Вид на море','Вид на море','M2 25q4-4 9 0t9 0 9 0 9 0M6 31q4-3 8 0t8 0 8 0M10 19a10 10 0 0 1 20 0M20 2v3M5 9l2 2M35 9l-2 2'],
+['1 балкон','Балкон','M7 20V4h26v16M20 4v16M2 20h36M4 20v14h32V20M10 20v14M17 20v14M24 20v14M30 20v14M2 36h36M11 15l4-5M11 10l1-1'],
+['Гардероб','Гардероб','M4 6h32M16 12a4 4 0 1 1 4 4v4L4 29a2 2 0 0 0 1 4h30a2 2 0 0 0 1-4l-16-9M13 24q7 6 14 0'],
+['2 с/у','Два санузла','M2 20h36M4 20v3a9 9 0 0 0 9 9h14a9 9 0 0 0 9-9v-3M5 20V8a4 4 0 0 1 8 0M9 10h8M10 14v1M13 14v1M16 14v1M12 32l-2 4M28 32l2 4']]
+function perks(f){
+ return detailsArt.filter(([key])=>f.features.includes(key)).map(([key,label,d])=>`<span data-feature="${key}"><svg viewBox="0 0 40 40" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${d}"/></svg>${label}</span>`).join('')
+}
+function card(f){
+ return `<div class="lot blueprint" data-lot-id="${f.id}">${taste(f)}
+ ${btn('flat',`<span class="lotname">${labels[f.bedrooms]} · № ${f.number}</span><b>${area(f)}</b><span class="storey">${f.floor} этаж из ${f.floors_total}</span>
+ <span class="planPrint"><span class="bounds">${photo(cleanPlan(f),planDescription(f))}<i></i><i></i><i></i><i></i></span></span>
+ <span class="perks">${perks(f)}</span>
+ <span class="amount"><strong>${money(f.price_rub)}</strong><span>${money(f.price_per_m2_rub)}/м²</span></span>`,'lotbutton',f.number)}
+ ${actions(f)}</div>`
+}
+function plans(){
+ if(!flats.length)return '<h2>Квартиры и цены</h2><p>Наличие и цены уточняются.</p>'+btn('lead','Уточнить наличие','pill')
+ const n=[budget!=20,seaOnly,exactFloor>0,sorted!=='price_rub'].filter(Boolean).length
+ return `${tag(ContentModel.esc(asOf))}<div class="heading"><h2>Квартиры и цены</h2><span>Квартир · ${flats.length} · Планировок · ${new Set(flats.map(f=>f.plan_group_id)).size}${selected?" · от "+money(flats[0].price_rub):""}</span></div>
+ ${intent?'<div class="picknotice">Выберите квартиру для расчёта. Нажмите «Выбрать для расчёта» под ценой.'+btn('payment','Вернуться к расчёту','line')+'</div>':''}
+ <div class="filters"><div>${['Все',...labels].map((t,i)=>btn('filter',t,i-1===filter?'on':'',i-1)).join('')}</div>
+ ${btn('saved','Избранное · '+likes.size,favoritesOnly?'on':'')}<button data-do="toggleFilters" aria-expanded="${detailsOpen}" aria-controls="extraFields">${detailsOpen?'Свернуть':'Фильтры'}${n?' · '+n:''} ${icon('tune')}</button></div>
+ <div id="extraFields" ${detailsOpen?'':'hidden'}><label>Стоимость${budgetField('budget')}</label>
+ ${opts('level','Этаж',[[0,'Любой'],...[...new Set(flats.map(f=>f.floor))].sort((a,b)=>a-b).map(f=>[f,f+' этаж'])],exactFloor)}
+ ${opts('seaview','Вид из окон',[[0,'Все варианты'],[1,'Вид на море'],[2,'На море и город']],+seaOnly)}
+ ${opts('sort','Сортировка',[['price_rub','Сначала дешевле'],['area_m2','По площади'],['floor','По этажу']],sorted)}</div><div id="results">${results()}</div>`
+}
+function actions(f){
+ return `<div class="actions">${btn('askFlat','Уточнить наличие','inquire',f.number)}${btn('mortgage',intent?'Выбрать для расчёта':'Рассчитать ипотеку','estimate',f.number)}</div>`
+}
+function comparable(){
+ return [[87,7,2.78],[210,15,3.23]].every(([n,floor,height])=>{
+   const f=flat(n)
+   return f?.floor===floor&&f.bedrooms===1&&Number(f.ceiling_height_detail_m)===height&&f.detail_verified
+ })
+}
+function compareHomes(){
+ if(!comparable())return
+ const pair=[flat(87),flat(210)]
+ const diff=Math.abs(pair[0].area_m2-pair[1].area_m2).toFixed(1).replace('.',',')
+ show(`${tag("Две квартиры с одной спальней")}<h3>7-й и 15-й этажи</h3><p>У этих двух квартир площадь отличается всего на ${diff}&nbsp;м². На 15-м этаже потолок на 45&nbsp;см выше.</p>
+ <div class="pair">${pair.map((f,i)=>`<div class="pairHome">${taste(f)}<button class="pairPlan" data-do="flat" data-id="${f.number}"><strong>${f.floor}-й этаж</strong><span>№ ${f.number} · ${area(f)}</span><div class="pairHeight">Потолок <b>${i?'3,23':'2,78'} м</b></div>${photo(cleanPlan(f),planDescription(f))}<b>${money(f.price_rub)}</b></button>${actions(f)}</div>`).join('')}</div>`,'floorPair')
+ dlg.setAttribute('aria-label','Сравнить 7-й и 15-й этажи')
+}
+function openFlat(f,p=planIndex(f)){
+ face=p;selected=f;dlg.dataset.plan=f.number
+ show(`<div class="drawing"><div class="viewer">${photo(f.plans[p].local_path,ContentModel.planAlt(f,f.plans[p].type))}${control('zoom','Увеличить план','largePlan',0,'enlarge')}</div><div>${f.plans.map(({type},i)=>btn('drawing',({furnished:'С мебелью',unfurnished:'Без мебели',floor:'На этаже'})[type],p===i?'on':'',i)).join('')}</div></div>
+ <div class="lotdesc">${tag('Дом у моря · Квартира № '+f.number)}${taste(f)}<h3>${labels[f.bedrooms]}<br>${area(f)}</h3><div class="metrics">${[['Этаж',f.floor+' из '+f.floors_total],['Секция',f.section],['Сдача',ContentModel.esc(f.completion_display)],['Отделка',ContentModel.esc(f.finishing)],['Цена за м²',money(f.price_per_m2_rub)]].map(([a,b])=>`<div><span>${a}</span><b>${b}</b></div>`).join('')}</div>
+ <p>${f.features.filter(x=>x!=='Чистовая отделка').map(ContentModel.esc).join(' · ')}</p><h4>${money(f.price_rub)}</h4><small>${ContentModel.esc(asOf)}</small>
+ ${actions(f)}</div>`,'aptdlg')
+}
+const methods=[
+ ['Господдержка','2%','Для покупки новостройки в новых регионах. В примере лимит кредита 6 млн ₽, взнос от 10,1%. Если квартира дороже, разницу добавляем к взносу.',2,30,6000000,.101],
+ ['Семейная ипотека','6%','Пример для семьи с тремя детьми и взносом от 20%. В расчёте до 10 млн ₽ на 15 лет. Реальная ставка и доступная сумма зависят от состава семьи и решения банка.',6,15,10000000,.2],
+ ['Полная оплата','100%','Вся стоимость квартиры вносится без кредита. Сумма и срок оплаты фиксируются в договоре.',0,0,0,1]
+]
+let method=0,auto=true,own=0,capital=0,custom=false,capOpen=false
+rate=2;years=30
+function financial(){
+ let cost=selected.price_rub, m=methods[method], full=method===2
+ let required=full?cost:custom?0:Math.max(Math.ceil(cost*m[6]),cost-m[5])
+ let mat=full?0:capital
+ let cash=full?cost:auto?Math.max(0,(custom?Math.ceil(cost*.2):required)-mat):own
+ let loan=cost-cash-mat, r=rate/1200
+ let error=full?'':loan<=0?'Общая сумма взноса должна быть меньше цены квартиры. Для покупки без кредита выберите полную оплату.':loan>cost-required?'До минимального взноса по этому примеру не хватает '+money(required-cash-mat)+'. Подберите взнос автоматически.':!(years>=1&&years<=30&&Number.isInteger(years)&&rate>=0&&rate<=50)?'Укажите срок от 1 до 30 полных лет и ставку от 0 до 50%.':''
+ let monthly=full||error?0:r===0?loan/(years*12):loan*r/(1-(1+r)**(-years*12))
+ return {cash,mat,loan,monthly,error,required,full,cost}
+}
+function receipt(){
+ const {cash,mat,loan,monthly,error,full,cost}=financial()
+ let lines=full?[['Кредит','Не нужен']]:[['Своими деньгами',money(cash)],...(mat>0?[['Маткапитал',money(mat)]]:[]),['Сумма кредита',money(loan)],['Доход для ориентира',money(monthly/.4)+' в мес.']]
+ return error?`<div role="alert" class="notice">${error}</div>`:`${tag(full?'Разовый платёж':'Платёж в месяц')}<strong id="monthly">${money(full?cost:monthly)}</strong><div class="metrics">${lines.map(([t,z])=>`<div><span>${t}</span><b>${z}</b></div>`).join('')}</div><small>${full?'По проекту предусмотрен договор участия в долевом строительстве с расчётами через счёт эскроу.':'Ориентировочный расчёт по одной ставке на весь срок, без страховки. Для оценки дохода берём платёж за 40% дохода. Условия и доступность программы уточните в банке.'}</small>
+ <div class="receiptActions">${btn('offer',full?'Обсудить оплату':'Обсудить расчёт','pill')}${btn('pdf','Скачать PDF','line')}</div>`
+}
+const pluralYears=n=>n%100>=11&&n%100<=14?'лет':n%10===1?'год':[2,3,4].includes(n%10)?'года':'лет'
+function pricing(){
+ if(!selected)return '<h2>Способы покупки</h2>'+btn('lead','Уточнить условия','pill')
+ const f=selected, x=financial()
+ return `${tag('Способы покупки')}<h2>Три способа стать владельцем</h2><div class="ways">${methods.map(([t,b,d],i)=>`<button data-do="program" data-id="${i}" aria-pressed="${method===i}"><strong>${b}</strong><b>${t}</b><span>${d}</span></button>`).join('')}</div>
+ <div class="funds"><div><div class="chosen">${photo(cleanPlan(f),planDescription(f))}<div>${tag('Квартира № '+f.number+' · '+f.floor+' этаж · '+area(f))}<h3>${money(f.price_rub)}</h3>${btn('choose','Сменить планировку','line')}</div></div>
+ ${x.full?'<h3>Оплата без ипотеки</h3><p>Проверьте цену, реквизиты счёта эскроу и срок перечисления средств в договоре.</p>':`<div class="setting">
+ <label for="own">Собственные средства</label><div class="unit"><input id="own" type="text" class="rubles" autocomplete="off" inputmode="numeric" value="${rubles(x.cash)}"><span>₽</span></div>
+ <input id="contribution" aria-label="Собственные средства" type="range" min="0" max="${x.cost-1}" step="1" style="--pct:${100*x.cash/(x.cost-1)}%" value="${x.cash}">
+ <div class="cashline"><span id="cashsum">${money(x.cash+x.mat)} · ${Math.round(1000*(x.cash+x.mat)/x.cost)/10}%</span>${btn('autofill','Подобрать взнос','line')}</div>
+ <label class="capitalSwitch" for="enablecapital">
+  <input type="checkbox" role="switch" id="enablecapital" aria-controls="capitalFields" ${capOpen?'checked':''}>
+  <svg aria-hidden="true" viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round"><path d="M23 12V9H6a2 2 0 0 1-.5-4L19 2v7M4 7v15q0 2 2 2h17v-6"/><path d="M25 12h-6a3 3 0 0 0 0 6h6zM19.5 15h.5"/></svg>
+  <span>Использовать маткапитал</span><i aria-hidden="true"></i>
+ </label>
+ <div id="capitalFields" ${capOpen?'':'hidden'}><label for="capital">Маткапитал в составе взноса</label><div class="unit"><input id="capital" class="rubles" autocomplete="off" type="text" inputmode="numeric" value="${rubles(capital||'')}"><span>₽</span></div><small>Укажите доступный остаток. Использование средств согласуйте с банком и Социальным фондом.</small></div>
+ <div class="terms"><div><label for="rate">Ставка в год</label><div class="unit"><input id="rate" type="number" min="0" max="50" step=".01" inputmode="decimal" value="${rate}"><span>%</span></div>
+ <div class="presets">${[2,6,10,15].map(t=>btn('rateChoice',t+'%',rate===t?'on':'',t)).join('')}</div></div>
+ <div><label for="years">Срок кредита</label><div class="unit"><input id="years" type="number" min="1" max="30" inputmode="numeric" value="${years}"><span id="yearunit">${pluralYears(years)}</span></div>
+ <input type="range" id="term" min="1" max="30" step="1" style="--pct:${100*(years-1)/29}%" value="${years}" aria-label="Срок кредита в годах"><div class="limits"><span>1 год</span><span>30 лет</span></div></div></div>
+ <small id="programHint">${hint()}</small></div>`}</div>
+ <div class="statement"><div class="costLine"><span>Стоимость квартиры</span><strong>${money(x.cost)}</strong></div><div class="estimateBody" aria-live="polite">${receipt()}</div></div></div>`
+}
+function hint(){return custom?'Свой расчёт без ограничений программы. Нажмите на способ покупки, чтобы вернуть пример.':'Лимит в примере — '+money(methods[method][5])+'. Взнос учитывает разницу между ценой и лимитом.'}
+function setMode(n){method=n;rate=methods[n][3];years=methods[n][4];custom=false;auto=true;repaint('pricing')}
+function refreshMath(){
+ if(!$('#rate').value||!$('#years').value||Number($('#rate').value)<0){$('.estimateBody').textContent='Заполните ставку и срок.';return}
+ let x=financial()
+ if(auto)$('#own').value=rubles(x.cash)
+ $('#contribution').value=x.cash
+ for(const slider of [$('#contribution'),$('#term')])slider.style.setProperty('--pct',(slider.value-slider.min)*100/(slider.max-slider.min)+'%')
+ $('#cashsum').textContent=money(x.cash+x.mat)+' · '+(Math.round(1000*(x.cash+x.mat)/x.cost)/10)+'%'
+ $('#programHint').textContent=hint()
+ $$('.presets button').forEach(b=>b.classList.toggle('on',+b.dataset.id===rate))
+ $('.estimateBody').innerHTML=receipt()
+}
+function cashDigits(value){return String(value).replace(/\D/g,'')}
+function rubles(value){return String(value).replace(/\B(?=(\d{3})+(?!\d))/g,'\u00a0')}
+function editRubles(el){
+ const raw=el.value, digits=cashDigits(raw)
+ const clean=digits.replace(/^0+(?=\d)/,'')
+ const before=cashDigits(raw.slice(0,el.selectionStart)).length
+ let left=Math.max(0,before-(digits.length-clean.length))
+ const formatted=rubles(clean)
+ if(formatted!==raw){
+  let pos=0
+  while(left && pos<formatted.length){if(formatted[pos++]!=='\u00a0')left--}
+  el.value=formatted
+  el.setSelectionRange(pos,pos)
+ }
+ return Number(clean)
+}
+document.addEventListener('beforeinput',e=>{
+ const el=e.target
+ if(!el.matches?.('input.rubles')||!e.cancelable)return
+ if(e.inputType==='insertText'&&e.data&&/\D/.test(e.data)){e.preventDefault();return}
+ const i=el.selectionStart
+ if(i!==el.selectionEnd)return
+ if(e.inputType==='deleteContentBackward'&&el.value[i-1]==='\u00a0')el.setSelectionRange(i-2,i)
+ if(e.inputType==='deleteContentForward'&&el.value[i]==='\u00a0')el.setSelectionRange(i,i+2)
+})
+document.addEventListener('paste',e=>{
+ const el=e.target
+ if(!el.matches?.('input.rubles')||!e.clipboardData)return
+ e.preventDefault()
+ const value=e.clipboardData.getData('text').replace(/\s/g,'').replace(/₽$/,'')
+ if(!/^\d+([.,]\d{1,2})?$/.test(value))return
+ el.setRangeText(value.split(/[.,]/)[0],el.selectionStart,el.selectionEnd,'end')
+ adjust(el)
+})
+function adjust(el){
+ let n=['capital','own'].includes(el.id)?editRubles(el):Math.max(0,+el.value||0)
+ switch(el.id){
+ case 'own':case 'contribution':auto=false;own=Math.round(n);if(el.id==='contribution')$('#own').value=rubles(own);break
+ case 'capital':capital=Math.round(n);break
+ case 'term':$('#years').value=el.value
+ case 'rate':case 'years':
+ $('#term').value=$('#years').value
+ $('#yearunit').textContent=pluralYears(+$('#years').value)
+ if(!el.value||+el.value<0){$('.estimateBody').innerHTML='<p>Заполните ставку и срок.</p>';return}
+ rate=+$('#rate').value;years=+$('#years').value
+ if(!$('#rate').value||!$('#years').value||Number($('#rate').value)<0){$('.estimateBody').textContent='Заполните ставку и срок.';return}
+ custom=rate!==methods[method][3]||years>methods[method][4]
+ if(auto&&custom){own=Number(cashDigits($('#own').value));auto=false}
+ break
+ default:return
+ }
+ refreshMath()
+}
+function selection(){return 'Квартира № '+selected.number+' · '+area(selected)+' · '+money(selected.price_rub)}
+function quote(){const x=financial();return (custom?'Свой расчёт':methods[method][0])+(x.full?' · '+money(x.cost):' · '+rate+'% · '+years+' лет · '+money(x.monthly)+' в месяц')}
+let pdfReady
+function loadPDF(){
+ if(window.jspdf?.jsPDF)return Promise.resolve()
+ return pdfReady??=new Promise((resolve,reject)=>{
+  const lib=document.createElement('script')
+  lib.src='assets/vendor/jspdf.umd.min.js'
+  lib.onload=()=>window.jspdf?.jsPDF?resolve():lib.onerror()
+  lib.onerror=()=>{pdfReady=null;lib.remove();reject(new Error('PDF library unavailable'))}
+  document.head.append(lib)
+ })
+}
+async function calcPDF(b){
+ const f=selected,x=financial(),caption=selection(),terms=quote()
+ b.disabled=true;b.textContent='Готовим PDF'
+ try{
+ if(CATALOG_VERSION){
+   const response=await fetch('/',{method:'HEAD',cache:'no-store',signal:AbortSignal.timeout(5000)})
+   if(!response.ok||response.headers.get('X-Dom-Catalog-Snapshot')!==CATALOG_VERSION||response.headers.get('X-Dom-Catalog-Status')!=='confirmed'){
+     b.textContent='Обновите страницу для проверки цены';return
+   }
+ }
+ await loadPDF()
+ const c=document.createElement('canvas');c.width=1240;c.height=1754
+ const ctx=c.getContext('2d');ctx.fillStyle='#faf9f2';ctx.fillRect(0,0,c.width,c.height)
+ const write=(t,y,sz=32)=>{ctx.font=sz+'px M, Arial';ctx.fillStyle='#183f36';ctx.fillText(t,92,y,1056)}
+ write('Дом у моря',140,78);write('Мариуполь  /  пр. Адмирала Лунина, 25',210);write(caption,320,44);write(terms,400,34)
+ const img=new Image();img.src=cleanPlan(f);await img.decode()
+ const scale=Math.min(980/img.naturalWidth,560/img.naturalHeight);ctx.drawImage(img,(1240-img.naturalWidth*scale)/2,460,img.naturalWidth*scale,img.naturalHeight*scale)
+ write('Собственные средства     '+money(x.cash),1110)
+ if(!x.full){
+  let y=1175
+  if(x.mat>0){write('Материнский капитал     '+money(x.mat),y);y+=65}
+  write('Сумма кредита     '+money(x.loan),y)
+  write('Доход при платеже в 40% дохода     '+money(x.monthly/.4),y+65)
+ }
+ write(asOf+'. Пример для сравнения, без страховки.',1450,26);write('Условия уточняйте в банке. Не является публичной офертой.',1500,26);write('Агентство «Яра»     +7 (952) 956-88-75     info@anyara.ru',1620)
+ const pdf=new window.jspdf.jsPDF({unit:'mm',format:'a4'});pdf.addImage(c.toDataURL('image/jpeg',.94),'JPEG',0,0,210,297);pdf.save('Dom-u-morya-'+f.number+'.pdf')
+ }catch(err){console.error('PDF export',err.message);b.textContent='Повторить загрузку';b.disabled=false;return}
+ emit('pdf-download');b.textContent='Скачать PDF';b.disabled=false
+}
+
+const jump=(id,t,c='')=>`<a href="#${id}" class="${c}">${t}</a>`
+const tag=t=>`<div class="tag">${t}</div>`
+
+const groups={rental:'Квартира для аренды',about:'О доме',finish:'Отделка',place:'Расположение',gallery:'Галерея',plans:'Квартиры',pricing:'Покупка',developer:'Застройщик и документы',progress:'Строительство',faq:'Вопросы',contacts:'Контакты'}
+const order=()=>['about','gallery','finish','place','plans','pricing','rental','progress','developer','faq','contacts']
+const seaBrand=`<svg class="seaMark" viewBox="0 0 64 52" fill="none" aria-hidden="true">
+ <g stroke="currentColor" stroke-width="1.55" stroke-linejoin="round" stroke-linecap="round">
+ <path d="M14 37a22 22 0 1 1 36-2" stroke="#f3d9aa"/>
+ <path d="M22 36V20l11-9 5 5v21M26 36V17m4 20V14m3-3v27m5-12 5 4v9"/>
+ </g>
+ <path fill="currentColor" d="M0 44Q14 32 34 40T64 40Q53 51 32 44T0 44ZM4 47Q14 39 31 46T56 47Q47 55 30 49T4 47Z"/>
+</svg><span class="seaName"><span class="seaTitle">Дом у моря</span><i aria-hidden="true"></i><small>Жилой комплекс</small></span>`
+const receiver='<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M7.6 3.2c-.9-1.6-4.9.4-4.9 2.8 0 6.4 8.6 15.1 15.2 15.1 2.4 0 4.3-3.9 2.8-4.9l-3.6-2a1.6 1.6 0 0 0-2 .3l-1.5 1.6a16.2 16.2 0 0 1-5.8-5.8l1.5-1.6a1.65 1.65 0 0 0 .3-2z"/><path d="M14 3a8 8 0 0 1 7 7M14 7a4 4 0 0 1 3 3"/></svg>'
+const callLink=`<a class="phone" aria-label="Позвонить +7 (952) 956-88-75" href="tel:+79529568875">${receiver}<span>+7 (952) 956-88-75</span></a>`
+function locationPart(){let [name,n,how,d]=points[point];return `<div class="shore">${photo(coast,'Прогулка вдоль берега','back')}<div class="wash"></div><div>${tag('Приморский район')}<h2>Вдоль моря</h2><p class="shoreAddress">Мариуполь, пр. Адмирала Лунина, 25</p><a class="photoAction" href="https://yandex.ru/maps/?rtext=47.067329%2C37.50867~${encodeURIComponent('Мариуполь, '+name)}&rtt=${point?'auto':'pd'}" target="_blank" rel="noopener"><svg viewBox="0 0 24 24"><path d="M20 10c0 5-8 12-8 12S4 15 4 10a8 8 0 1 1 16 0Z"/><circle cx="12" cy="10" r="2.8"/></svg>Маршрут в Яндекс Картах</a></div></div><div class="near"><div class="dest">${points.map(([t,m,w],i)=>btn('dest',`<span>${t}</span><b>${m} мин ${w}</b>`,point==i?'on':'',i)).join('')}</div><div id="journey" data-swipe="journey"><strong>${n} мин</strong> <b>${how}</b><p>${d}</p></div><small>Время в пути от ЖК указано ориентировочно. Расстояние до пляжа зависит от выбранного спуска.</small></div>`}
+const byView=(f,k)=>hasSea(f)&&(k===1||f.features.includes('Вид на город'))
+document.addEventListener('toggle',event=>{
+ const item=event.target
+ if(!item.matches?.('details[name="buying"]')||!item.open)return
+ $$('#faq details[open]').forEach(other=>{if(other!==item)other.open=false})
+},true)
+
+function budgetField(id){return `<select id="${id}" aria-label="Бюджет">${[20,8,10,12,16].map(n=>`<option value="${n}" ${budget==n?'selected':''}>${n===20?(id==='budget'?'Любой бюджет':'Любой'):'до '+n+' млн ₽'}</option>`).join('')}</select>`}
+function list(){return flats.filter(f=>(!favoritesOnly||likes.has(f.number))&&(filter<0||f.bedrooms===filter)&&(budget===20||f.price_rub<=budget*1e6)&&(!exactFloor||exactFloor===f.floor)&&(!seaOnly||byView(f,+seaOnly))).sort((a,b)=>a[sorted]-b[sorted])}
+
+function results(){let a=list();return `<div class="count">Найдено · ${a.length} ${btn('reset','Сбросить фильтры','line')}</div><div class="cards">${a.slice(0,size).map(card).join('')||`<p>${favoritesOnly?'В этой подборке нет сохранённых квартир. Нажмите на сердце в каталоге, чтобы добавить квартиру.':'Таких квартир нет. Измените бюджет или этаж.'}</p>`}</div>${a.length>size?btn('more','Показать ещё','pill more'):''}`}
+
+function show(html,cls=''){closeDeck();dlg.className=cls;dlg.setAttribute('aria-label',cls==='navdlg'?'Меню сайта':cls==='light'?'Просмотр изображения':'Дом у моря');dlg.querySelector('article').innerHTML=html;if(!dlg.open)dlg.showModal();dlg.scrollTop=0}
+
+const sections={place:locationPart,plans,pricing,progress}
+function init(){
+  coverDeck?.destroy();galleryDeck?.destroy();roomDeck?.destroy()
+  scene=0
+
+  $('[data-do=compare]').hidden=!comparable()
+  $('#plans').innerHTML=plans()
+  $('#pricing').innerHTML=pricing()
+  initDecks()
+  $('.menu').setAttribute('aria-label','Меню')
+  syncHead()
+}
+function syncHead(){
+ const anchor=$('.upsea')
+ const limit=document.documentElement?.scrollHeight-innerHeight
+ if(limit>0){
+ const visible=scrollY>innerHeight*.72 && $('footer').getBoundingClientRect().top>=innerHeight
+ anchor.style.setProperty('--remaining',String(Math.max(0,100-scrollY/limit*100)))
+ if(anchor.classList.contains('visible')!==visible){
+ anchor.tabIndex=visible?0:-1
+ anchor.classList.toggle('visible',visible)
+ }
+ }
+ $('header').classList.toggle('scrolled',scrollY>45)
+ const k=$$('section').filter(el=>el.getBoundingClientRect().top<=innerHeight*.39).pop()?.id
+ $$('nav a').forEach(l=>l.classList.toggle('here',l.hash==='#'+k))
+}
+function go(k){if(dlg.open)dlg.close();if(k==='top'){$('header .brand').focus({preventScroll:true})}$('#'+k).scrollIntoView({behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'})}
+function updateList(){size=6;repaint('plans')}
+const flat=n=>flats.find(f=>f.number===n)
+function act(a,n=0){
+ switch(a){
+ case 'close':dlg.close();break
+ case 'menu':menu();break
+ case 'remoteInfo':$('#question-online').open=true;go('question-online');break
+ case 'editContact':presentContact(lastRequest.type,lastRequest.number);break
+
+ case 'toggleFilters':detailsOpen=!detailsOpen;repaint('plans');break
+ case 'saved':favoritesOnly=!favoritesOnly;updateList();break
+ case 'fav':likes.has(n)?likes.delete(n):likes.add(n);repaint('plans');if(dlg.open)$$('dialog .save').filter(b=>+b.dataset.id===n).forEach(b=>b.outerHTML=taste(flat(n)));break
+ case 'largePlan':lightbox(selected.plans.map(p=>[p.local_path,({furnished:'С мебелью',unfurnished:'Без мебели',floor:'На этаже'})[p.type],selection(),ContentModel.planAlt(selected,p.type)]),face);break
+ case 'backplan':openFlat(selected,li);break
+ case 'program':setMode(n);break
+ case 'autofill':auto=true;repaint('pricing');break
+ case 'rateChoice':$('#rate').value=n;adjust($('#rate'));break
+ case 'pdf':calcPDF($('[data-do=pdf]'));break
+ case 'choose':intent=true;repaint('plans');go('plans');break
+ case 'angle':galleryDeck.go(n);break
+
+ case 'scene':coverDeck.go(scene+n);break
+ case 'mortgage':
+ if(selected.number!==n)auto=true
+ selected=flat(n);face=planIndex(selected)
+ if(method===2&&!intent)setMode(0);else repaint('pricing')
+ if(dlg.open)dlg.close();intent=false;repaint('plans');$('.chosen').scrollIntoView({block:'center',behavior:reduced()?'instant':'smooth'});break
+ case 'askFlat':act('flatlead',n);break
+ case 'rentalLead':case 'remoteLead':case 'offer':case 'flatlead':case 'lead':presentContact(a,n);break
+ case 'compare':compareHomes();break
+
+ case 'incl':show(`${tag('Во всех квартирах')}<h3>Чистовая отделка</h3>${rooms.map(([s,t,d],i)=>btn('viewroom',photo(s,t)+'<span><b>'+t+'</b><p>'+d+'</p></span>','row',i)).join('')}<small>Мебель в комплектацию не входит. Можно заказать отдельно.</small>`,'notes');break
+ case 'viewroom':dlg.close();go('finish')
+ case 'selectroom':roomDeck.go(n);break
+ case 'roomphoto':lightbox(rooms,room);break
+ case 'dest':case 'journey':point=a==='dest'?n:(point+n+4)%4;repaint('place');if(innerWidth<=700&&$('#journey').getBoundingClientRect().bottom>innerHeight-65) $('.near').scrollIntoView({block:'center',behavior:'smooth'});break
+ case 'slide':galleryDeck.go(g+n);break
+ case 'gallery':lightbox(gallery,n);break
+ case 'light':lightDeck?.go(li+n);break
+ case 'time':case 'month':month=a==='time'?n:(month+n+months.length)%months.length;shot=0;repaint('progress');break
+ case 'thumb':shot=n;repaint('progress',n);break
+ case 'shot':let l=albums[months[month]].length;shot=(shot+n+l)%l;repaint('progress');break
+ case 'build':lightbox(albums[months[month]],shot);break
+ case 'pickFloor':floorMin=2;exactFloor=n;updateList();break
+ case 'sea':seaOnly=!seaOnly;updateList();break
+ case 'reset':seaOnly=false;exactFloor=0;favoritesOnly=false;filter=-1;budget=20;floorMin=2;sorted='price_rub';updateList();break
+ case 'quick':case 'filter':filter=n;updateList();break
+ case 'match':favoritesOnly=false;seaOnly=false;exactFloor=0;floorMin=2;updateList();go('plans');break
+ case 'more':size+=6;$('#results').innerHTML=results();break
+ case 'flat':emit('plan-open');if(selected.number!==n)auto=true;openFlat(flat(n));repaint('pricing');break
+ case 'drawing':openFlat(selected,n);break
+ case 'payment':if(dlg.open)dlg.close();intent=false;repaint('plans');go('pricing');break
+ }}
+document.addEventListener('click',e=>{let b=e.target.closest('button,a');if(!b)return;if(b.hash&&b.getAttribute('href')?.startsWith('#')){e.preventDefault();go(b.hash.slice(1));return}if(b.dataset.do)act(b.dataset.do,+b.dataset.id)})
+
+const draft={name:'',phone:''}
+let lastRequest={type:'lead',number:0}
+function digitsOnly(s){return String(s).replace(/\D/g,'')}
+function localNumber(raw){
+ let s=digitsOnly(raw)
+ if(/^\s*\+7/.test(raw)||(/^[78]/.test(s)&&(s.length===11||s.length===1)))s=s.slice(1)
+ return s.slice(0,10)
+}
+function maskPhone(d){
+ d=digitsOnly(d).slice(0,10)
+ if(!d)return ''
+ let result='+7 ('+d.slice(0,3)
+ if(d.length>=3)result+=') '
+ if(d.length>3)result+=d.slice(3,6)
+ if(d.length>6)result+='-'+d.slice(6,8)
+ if(d.length>8)result+='-'+d.slice(8)
+ return result
+}
+function afterDigit(value,count){
+ if(!value)return 0
+ if(count===0)return Math.min(4,value.length)
+ let seen=0,i=2
+ for(;i<value.length&&seen<count;i++)if(/\d/.test(value[i]))seen++
+ while(i<value.length&&!/\d/.test(value[i]))i++
+ return i
+}
+function commitPhone(el,local,caret=local.length,prefix=false){
+ draft.phone=maskPhone(local)||(prefix?'+7 (':'')
+ el.value=draft.phone
+ const i=afterDigit(el.value,caret)
+ el.setSelectionRange(i,i)
+}
+function digitRange(el){
+ const offset=el.value.startsWith('+7')?1:0
+ return [el.selectionStart,el.selectionEnd].map(x=>Math.max(0,digitsOnly(el.value.slice(0,x)).length-offset))
+}
+function formatInput(el){
+ const raw=el.value
+ if(digitsOnly(raw).length>11||digitsOnly(raw).length===11&&!/^[78]/.test(digitsOnly(raw))){commitPhone(el,'');return}
+ const local=localNumber(raw)
+ const pos=digitsOnly(raw.slice(0,el.selectionStart)).length
+ const prefix=digitsOnly(raw).length===1&&/^[78]$/.test(digitsOnly(raw))
+ const country=/^\s*\+7/.test(raw)||prefix||(/^[78]/.test(digitsOnly(raw))&&digitsOnly(raw).length===11)
+ commitPhone(el,local,Math.max(0,pos-(country?1:0)),prefix)
+}
+function editPhone(el,inputType,text){
+ let digits=localNumber(el.value)
+ let [a,b]=digitRange(el)
+ const all=el.selectionStart===0&&el.selectionEnd===el.value.length
+ if(inputType.startsWith('delete')){
+ if(a===b&&!all){
+ if(inputType==='deleteContentForward')b++
+ else a=Math.max(0,a-1)
+ }
+ commitPhone(el,all?'':digits.slice(0,a)+digits.slice(b),a)
+ return
+ }
+ const raw=digitsOnly(text)
+ if(!raw)return
+ if(raw.length>=10){
+ if(raw.length>11||raw.length===11&&!/^[78]/.test(raw)){
+ commitPhone(el,'')
+ return
+ }
+ const local=localNumber(text)
+ commitPhone(el,local)
+ return
+ }
+ if((!el.value||all)&&/^[78]$/.test(raw)){commitPhone(el,'',0,true);return}
+ const inserted=raw.slice(0,10-digits.length+(b-a))
+ commitPhone(el,digits.slice(0,a)+inserted+digits.slice(b),a+inserted.length)
+}
+function presentContact(type,number){
+ if(pending)return
+ if(type==='offer')emit('mortgage-discuss')
+ lastRequest={type,number}
+ const apartment=type==='flatlead'?flat(number):selected
+ const heading={lead:'Оставить заявку',flatlead:'Уточнить наличие',offer:'Обсудить расчёт',rentalLead:'Покупка для аренды',remoteLead:'Покупка онлайн'}[type]
+ const copy={
+ lead:'Расскажите, как с вами связаться. Поможем выбрать квартиру или договоримся о просмотре.',
+ flatlead:'Проверим, свободна ли квартира, и уточним цену у застройщика.',
+ offer:'Обсудим ваш расчёт и доступные способы покупки.',
+ rentalLead:'Подберём планировки и расскажем, что уточнить о меблировке и доверительном управлении.',
+ remoteLead:'Разберём, как выбрать и забронировать квартиру из другого города и подписать договор удалённо.'
+ }
+ const details=type==='flatlead'||type==='offer'?`<div class="requestInfo">Квартира № ${apartment.number} · ${area(apartment)} · ${money(apartment.price_rub)}${type==='offer'?'<br>'+quote():''}</div>`:''
+ const src=type==='rentalLead'?rooms[0][0]:sunset
+ show(`<div class="requestView">${photo(src,'')}<div><div class="brand">${seaBrand}</div><span>Мариуполь<br>пр. Адмирала Лунина, 25</span></div></div>
+ <div class="requestBody">${tag('Агентство недвижимости «Яра»')}<h3 id="contactTitle">${heading}</h3>
+ <p class="requestText">${copy[type]}</p>${details}
+ <form id="requestForm" novalidate>
+ <label for="contactName">Ваше имя</label>
+ <input id="contactName" autocomplete="name" placeholder="Как к вам обращаться?" maxlength="80" required aria-describedby="nameError">
+ <small class="validation" id="nameError" hidden>Укажите имя</small>
+ <label for="contactPhone">Телефон</label>
+ <input id="contactPhone" inputmode="tel" type="tel" autocomplete="tel" placeholder="+7 (___) ___-__-__" required aria-describedby="phoneError">
+ <small class="validation" id="phoneError" hidden>Введите 10 цифр после +7</small>
+ <label class="agreement"><input type="checkbox" required id="contactOK" aria-describedby="consentError"><span>Даю <a href="consent-personal-data.html" target="_blank" rel="noopener">согласие на обработку персональных данных</a></span></label>
+ <small class="validation" id="consentError" hidden>Подтвердите согласие</small>
+ <button type="submit" class="checkRequest">Отправить заявку</button>
+ <input hidden name="website" tabindex="-1" autocomplete="off"><small id="form-status" role="status" tabindex="-1"></small></form></div>`,'request')
+ dlg.setAttribute('aria-label',heading)
+ const form=$('#requestForm'),name=$('#contactName'),phone=$('#contactPhone'),consent=$('#contactOK')
+ settings().then(config=>{
+   if(config&&(!config.enabled||config.consentVersion!=='2026-12-16')){
+     form.querySelector('button[type=submit]').disabled=true
+     form.querySelector('#form-status').textContent='Приём заявок временно выключен. Позвоните +7 (952) 956-88-75.'
+   }
+ })
+ name.value=draft.name
+ phone.value=draft.phone
+ const fields=[[name,'nameError',()=>!!name.value.trim()],[phone,'phoneError',()=>/^\+7 \(\d{3}\) \d{3}-\d{2}-\d{2}$/.test(phone.value)],[consent,'consentError',()=>consent.checked]]
+ function check([input,error,valid]){
+ const ok=valid()
+ $('#'+error).hidden=ok
+ input.setAttribute('aria-invalid',String(!ok))
+ return ok
+ }
+ function clear(input){const field=fields.find(row=>row[0]===input);if(field&&input.getAttribute('aria-invalid')==='true')check(field)}
+ name.addEventListener('input',()=>{draft.name=name.value;clear(name)})
+ phone.addEventListener('beforeinput',e=>{
+ if(!e.cancelable||e.isComposing)return
+ if(['deleteContentBackward','deleteContentForward','deleteByCut'].includes(e.inputType)||(e.inputType==='insertText'&&e.data!=null)){
+ e.preventDefault();editPhone(phone,e.inputType,e.data||'');clear(phone)
+ }
+ })
+ phone.addEventListener('paste',e=>{
+ const pasted=e.clipboardData?.getData('text')
+ if(!pasted)return
+ e.preventDefault();editPhone(phone,'paste',pasted);clear(phone)
+ })
+ phone.addEventListener('input',()=>{formatInput(phone);clear(phone)})
+ consent.addEventListener('change',()=>clear(consent))
+ form.addEventListener('submit',async event=>{
+ event.preventDefault()
+ draft.name=name.value
+ formatInput(phone)
+ const invalid=fields.filter(row=>!check(row))
+ if(invalid.length){invalid[0][0].focus();return}
+ if(pending)return
+ const status=form.querySelector('#form-status'),submit=form.querySelector('[type=submit]')
+ const payload={name:name.value.trim(),phone:'+'+digitsOnly(phone.value),consent:true,consentVersion:'2026-12-16',
+   website:form.elements.website.value,channel:'Звонок',requestKind:({rentalLead:'rental',remoteLead:'remote'})[type]||'general'}
+ if(details){
+   Object.assign(payload,{lotId:apartment.id,lotPrice:apartment.price_rub,catalogVersion:CATALOG_VERSION,
+     category:apartment.bedrooms?apartment.bedrooms+'k':'studio',requestKind:'plan',
+     planView:apartment.plans[dlg.dataset.plan===String(apartment.number)?face:planIndex(apartment)].type})
+   if(type==='offer'){
+     const x=financial()
+     payload.requestKind=x.full?'full':'calc'
+     if(!x.full)payload.calculation={price:x.cost,cash:x.cash,capital:x.mat,term:years,rate,program:custom?'custom':['regional','family'][method]}
+   }
+ }
+ const serialized=JSON.stringify(payload)
+ if(previous?.payload!==serialized)previous={payload:serialized,key:crypto.randomUUID()}
+ const attempt=previous
+ pending=submit.disabled=true
+ status.textContent='Передаём запрос на обработку…'
+ const config=await settings()
+ const captcha=await import('./lead-captcha.js').catch(()=>null)
+ let failureMessage='Не удалось подтвердить приём. Повторите попытку или позвоните агентству.'
+ try{
+   if(config&&(!config.enabled||config.consentVersion!==payload.consentVersion)){
+     failureMessage='Приём заявок временно выключен. Позвоните +7 (952) 956-88-75.'
+     throw Error('disabled')
+   }
     const send = (token, fallback) => fetch('api/lead.php', {method:'POST', credentials:'same-origin', cache:'no-store',
       headers:{'Content-Type':'application/json','X-Lead-Request':'1','Idempotency-Key':attempt.key},
       body:JSON.stringify({...payload, ...(token ? {captchaToken:token} : {}), ...(fallback ? {captchaFallback:fallback} : {})}),
       signal:AbortSignal.timeout(12000)});
     const response = await (captcha
-      ? captcha.submitWithCaptcha(document.getElementById('request-form'), attempt, () => state.captcha, send)
+      ? captcha.submitWithCaptcha(form, attempt, () => config, send)
       : send('', 'widget'));
     const result = await response.json();
     if (response.status !== 202 || result.ok !== true || !/^\d{8}-[a-f0-9]{16}$/.test(result.id)) {
@@ -1001,191 +1063,59 @@ async function handleSubmit(){
     }
     status.textContent = 'Заявка принята';
     if(!result.duplicate && !attempt.analyticsEmitted){attempt.analyticsEmitted=true;document.dispatchEvent(new Event('dom:lead-accepted'));}
-    state.consent = false;
-    state.blurred.consent = false; // The post-success reset must not show a new consent error.
-    document.getElementById('consent-input').checked = false;
-  } catch (error) {
-    status.textContent = error.name === 'AbortError' || error instanceof TypeError
-      ? 'Не удалось подтвердить приём. Повторите без изменения полей или позвоните агентству.'
-      : (captcha?.captchaMessages[error.message] || (error.message === 'captcha_unavailable' ? 'Сервис проверки временно недоступен. Попробуйте позже.' : failureMessage));
+    draft.name=draft.phone=''
+    form.replaceChildren(status)
+  } catch(error) {
+    status.textContent=captcha?.captchaMessages[error.message]||failureMessage
   } finally {
-    state.formBusy = false;
-    updateForm();
-    status.focus();
+    pending=submit.disabled=false
+    status.focus()
   }
-}
-function bindFormEvents(){
-  const form = document.getElementById('request-form');
-  form.addEventListener('input', e => {
-    if (e.target.id === 'name-input') { state.name = e.target.value; updateForm(); }
-    else if (e.target.id === 'phone-input') { handlePhoneInput(e); }
-    else if (e.target.id === 'email-input') { state.email = e.target.value; updateForm(); }
-  });
-  form.addEventListener('change', e => {
-    if (e.target.id === 'plan-select') { state.planChoice = e.target.value; updateForm(); }
-    else if (e.target.id === 'consent-input') { state.consent = e.target.checked; updateForm(); }
-  });
-  form.addEventListener('focusout', e => {
-    if (e.target.id === 'name-input') { state.blurred.name = true; updateForm(); }
-    else if (e.target.id === 'phone-input') { state.blurred.phone = true; updateForm(); }
-    else if (e.target.id === 'email-input') { state.blurred.email = true; updateForm(); }
-    else if (e.target.id === 'consent-input') { state.blurred.consent = true; updateForm(); }
-  });
-  form.addEventListener('click', e => {
-    const chip = e.target.closest('.chip');
-    if (chip) {
-      if (chip.dataset.chipGroup === 'channel') state.channel = chip.dataset.chipValue;
-      else if (chip.dataset.chipGroup === 'time') state.callTime = chip.dataset.chipValue;
-      updateForm();
-      return;
-    }
-    const drop = e.target.closest('.drop-field-btn');
-    if (drop) { closeField(drop.dataset.field); return; }
-    const more = e.target.closest('.more-field-btn');
-    if (more) { openField(more.dataset.field); return; }
-    const removeSnap = e.target.closest('#snapshot-remove-btn');
-    if (removeSnap) { state.snapshot = null; updateForm(); return; }
-  });
-  form.addEventListener('submit', e => { e.preventDefault(); handleSubmit(); });
-}
-function renderContactArea(){
-  // Initial form is semantic HTML and remains readable without JavaScript.
-  bindFormEvents();
-  updateForm();
-  // Static Mac preview stays local and makes no requests to a production backend.
-  const local = ['127.0.0.1','localhost'].includes(location.hostname);
-  if (local && !new URLSearchParams(location.search).has('form-qa')) return;
-  const controller = new AbortController();
-  const timer = setTimeout(()=>controller.abort(), 4000);
-  fetch('api/form-status.php', {cache:'no-store', credentials:'same-origin', signal:controller.signal})
-    .then(r=>r.ok ? r.json() : null).then(result=>{
-      if (typeof result?.enabled !== 'boolean') throw new Error('settings_unavailable');
-      state.captcha = {captchaRequired: result.captchaRequired === true, siteKey: result.siteKey};
-      state.formEnabled = result.enabled && result.consentVersion === '2026-12-16';
-    }).catch(()=>{
-      // The POST handler still enforces the server's form and consent settings.
-      state.captcha = null;
-      state.formEnabled = true;
-    }).finally(()=>{
-      clearTimeout(timer);
-      document.getElementById('form-availability').hidden = state.formEnabled;
-      updateForm();
-    });
+ })
 }
 
-/* ================= init ================= */
-function init(){
-  document.documentElement.classList.add('content-ready');
-  setupAbout();
-  renderTabs(); renderPlansGrid(); wirePlansEvents();  setupMap();
-  renderGallery(); wireGalleryEvents();
-  document.querySelectorAll('.faq-questions details').forEach(d=>{
-    const summary=d.querySelector('summary');
-    const sync=()=>summary.setAttribute('aria-expanded',String(d.open));
-    sync();d.addEventListener('toggle',()=>{if(d.open)document.querySelectorAll('.faq-questions details').forEach(other=>{if(other!==d)other.open=false;});sync();});
-  });
-  wireCalculatorEvents(); renderCalculator();
-  renderContactArea();
-  wireHeaderEvents(); applyMenuState();
-  setupHomeLinks();
-  wireLightboxEvents();
-  wireScrollTopBtn();
-  wirePricingCtas();
-  setupRevealObserver();
-  onScroll();
-}
-document.addEventListener('DOMContentLoaded', init);
+document.addEventListener('change',e=>{
+ const {id,value:x,checked}=e.target
+ switch(id){
+ case 'budget':case 'quickbudget':budget=+x;updateList();break
+ case 'level':exactFloor=+x;updateList();break
+ case 'seaview':seaOnly=+x;updateList();break
+ case 'sort':sorted=x;updateList();break
+ case 'enablecapital':
+  capOpen=checked
+  $('#capitalFields').hidden=!checked
+  if(!checked){capital=0;$('#capital').value=''}
+  refreshMath()
+  break
+ }
+})
+dlg.addEventListener('click',e=>{if(e.target===dlg&&e.clientX<dlg.getBoundingClientRect().left)dlg.close()})
 
-/* ================= current-design controls ================= */
-function setupAbout(){
-  const panel = document.getElementById('about-content');
-  const buttons = [...document.querySelectorAll('[data-about-tab]')];
-  const applyTheme = (root, theme) => {
-    root.querySelector('#about-theme-title').textContent = theme.title;
-    root.querySelector('#about-theme-lead').textContent = theme.lead;
-    root.querySelectorAll('.about-item-title').forEach((el, i) => el.textContent = theme.items[i].t);
-    root.querySelectorAll('.about-item-copy').forEach((el, i) => el.textContent = theme.items[i].d);
-  };
-  const select = key => {
-    state.aboutTab = key;
-    applyTheme(panel, ABOUT_THEMES.find(t => t.key === key));
-    buttons.forEach(b => { const on = b.dataset.aboutTab === key; b.classList.toggle('active', on); b.setAttribute('aria-selected', String(on)); b.tabIndex = on ? 0 : -1; });
-    panel.setAttribute('aria-labelledby', 'about-tab-' + key);
-  };
-  buttons.forEach((b, i) => {
-    b.addEventListener('click', () => select(b.dataset.aboutTab));
-    b.addEventListener('keydown', e => {
-      let next;
-      if (e.key === 'ArrowRight') next = (i + 1) % buttons.length;
-      else if (e.key === 'ArrowLeft') next = (i - 1 + buttons.length) % buttons.length;
-      else if (e.key === 'Home') next = 0;
-      else if (e.key === 'End') next = buttons.length - 1;
-      if (next !== undefined) { e.preventDefault(); buttons[next].focus(); select(buttons[next].dataset.aboutTab); }
-    });
-  });
-  // Measure all three themes at the real responsive width, without changing the visible panel.
-  const reserveHeight = () => {
-    const probe = panel.cloneNode(true);
-    probe.removeAttribute('id'); probe.removeAttribute('role'); probe.setAttribute('aria-hidden', 'true');
-    Object.assign(probe.style, {position:'absolute', left:'-10000px', top:'0', width:panel.getBoundingClientRect().width+'px', minHeight:'0', visibility:'hidden'});
-    document.body.appendChild(probe);
-    let height = 0;
-    ABOUT_THEMES.forEach(theme => { applyTheme(probe, theme); height = Math.max(height, probe.getBoundingClientRect().height); });
-    panel.style.minHeight = Math.ceil(height) + 'px';
-    probe.remove();
-  };
-  reserveHeight();
-  document.fonts.ready.then(reserveHeight);
-  let scheduled;
-  window.addEventListener('resize', () => { cancelAnimationFrame(scheduled); scheduled = requestAnimationFrame(reserveHeight); });
+document.addEventListener('input',e=>adjust(e.target))
+document.addEventListener('keydown',e=>{if(e.target.matches('input,select,textarea'))return;if(!e.defaultPrevented&&dlg.open&&dlg.className==='light'&&['ArrowRight','ArrowLeft'].includes(e.key))act('light',e.key==='ArrowRight'?1:-1)})
+let start
+document.addEventListener('touchstart',e=>{start=e.touches[0]},{passive:true})
+document.addEventListener('touchend',e=>{let k=e.target.closest('[data-swipe]')?.dataset.swipe;if(!start||!k)return;let t=e.changedTouches[0],x=t.clientX-start.clientX;if(Math.abs(x)>55&&Math.abs(x)>1.4*Math.abs(t.clientY-start.clientY))act(k,x<0?1:-1);start=null},{passive:true})
+addEventListener('scroll',syncHead,{passive:true})
+addEventListener('resize',syncHead,{passive:true})
+if(typeof ResizeObserver!=='undefined')new ResizeObserver(syncHead).observe($('main'))
+init()
+addEventListener('pageshow',event=>{
+ if(event.persisted&&CATALOG_VERSION)location.reload()
+})
+const navigate=()=>{
+ const key=location.hash.slice(1)
+ if(!key)return
+ if(key==='remote'){$('#question-online').open=true}
+ const alias={calculator:'pricing',location:'place',contact:'contacts','hero-section':'top',remote:'question-online','request-form':'contacts'}
+ document.getElementById(alias[key]||key)?.scrollIntoView({behavior:'instant'})
 }
+navigate()
+addEventListener('hashchange',navigate)
 
-// Canonical links keep native new-tab/download/modifier behaviour.
-function setupHomeLinks(){
-  document.querySelectorAll('.logo-link[href="/"], .footer-brand[href="/"]').forEach(link => {
-    link.addEventListener('click', event => {
-      if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || link.hasAttribute('download') || (link.target && link.target !== '_self') || location.pathname !== '/') return;
-      event.preventDefault();
-      if (location.hash) history.replaceState(history.state, '', location.pathname + location.search);
-      state.menuOpen = false;
-      applyMenuState();
-      document.getElementById('main-content').focus({preventScroll:true});
-      window.scrollTo({top:0, behavior:matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth'});
-    });
-  });
-}
+document.addEventListener('pointermove',e=>{
+ const b=e.target.closest('button.tide')
+ if(b && e.pointerType==='mouse') b.style.setProperty('--x',100*(e.clientX-b.getBoundingClientRect().left)/b.offsetWidth+'%')
+})
 
-function setupMap(){
-  const container = document.getElementById('map-container');
-  const template = document.getElementById('location-map-template');
-  const button = document.getElementById('map-unlock');
-  let frame;
-  const load = () => {
-    if (!frame) {
-      frame = template.content.firstElementChild.cloneNode(true);
-      container.prepend(frame);
-      frame.addEventListener('blur', lock);
-    }
-    return frame;
-  };
-  const lock = () => {
-    if (frame) { frame.style.pointerEvents = 'none'; frame.tabIndex = -1; }
-    button.hidden = false;
-  };
-  button.addEventListener('click', () => {
-    const map = load();
-    map.style.pointerEvents = 'auto'; map.tabIndex = 0;
-    button.hidden = true; map.focus();
-  });
-  container.addEventListener('mouseleave', lock);
-  if ('IntersectionObserver' in window) {
-    const observer = new IntersectionObserver(entries => {
-      if (entries.some(entry => entry.isIntersecting)) { load(); observer.disconnect(); }
-    }, {rootMargin:'200px 0px'});
-    observer.observe(container);
-  } else load();
-}
-
-if (CATALOG_VERSION) addEventListener('pageshow', event => {
-  if (event.persisted) location.reload();
-});
+})()

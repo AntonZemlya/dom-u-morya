@@ -67,8 +67,8 @@ const overlaps=(a,b)=>a.x<b.x+b.width&&a.x+a.width>b.x&&a.y<b.y+b.height&&a.y+a.
     const bounds=el.getBoundingClientRect();
     return getComputedStyle(el).position==='fixed'&&el.contains(document.elementFromPoint(bounds.x+bounds.width/2,bounds.y+bounds.height/2));
    }),'banner is fixed above the content it overlaps');
-   const up=p.locator('#scroll-top-btn');
-   if(await up.count()&&await up.isVisible()){
+   const up=p.locator('.upsea');
+   if(await up.count()&&await up.evaluate(e=>e.classList.contains('visible'))){
     assert.equal(overlaps(await up.boundingBox(),banner),false,'scroll-to-top above banner');
    }
    // Reading the terms, scrolling, opening and closing settings must never consent.
@@ -118,9 +118,9 @@ const overlaps=(a,b)=>a.x<b.x+b.width&&a.x+a.width>b.x&&a.y<b.y+b.height&&a.y+a.
  const p=await b.newPage({viewport:{width:1440,height:900}});await maskMap(p);await p.goto(site.url);await stable(p);
  for(const width of [320,390,440,768,1440]){
   await p.setViewportSize({width,height:900});
-  await p.evaluate(()=>scrollTo(0,document.documentElement.scrollHeight));
+  await p.evaluate(()=>scrollTo(0,document.documentElement.scrollHeight/2));
   await p.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));
-  const up=p.locator('#scroll-top-btn');await up.waitFor();
+  const up=p.locator('.upsea');await up.waitFor();
   const button=await up.boundingBox(),banner=await p.locator('#cookie-banner').boundingBox();
   assert.ok(button.y+button.height<=banner.y,'scroll-to-top stays above the banner after a resize');
   assert.equal(await p.evaluate(k=>localStorage.getItem(k),key),null);

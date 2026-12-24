@@ -47,24 +47,27 @@ async function open(context, status, version) {
   if (version) assert.equal(reply.headers()['x-dom-catalog-snapshot'], version);
   await stable(tab);
   if (await tab.locator('#cookie-decline').isVisible()) await tab.locator('#cookie-decline').click();
-  await tab.locator(`[data-action="calc-here"][data-id="${lotId}"]`).click();
+  const lot=await tab.evaluate(id=>JSON.parse(document.querySelector('#site-data').textContent).apartments.find(f=>f.id===id),lotId);
+  const alt=await tab.locator(`[data-lot-id="${lotId}"] img`).getAttribute('alt');
+  for(const field of ['№ '+lot.number+',', lot.floor+'-й этаж', 'ЖК «Дом у моря»'])assert.ok(alt.includes(field),alt);
+  await tab.locator(`[data-do="mortgage"][data-id="${lot.number}"]`).click();
   return tab;
 }
 
 async function download(tab) {
   const pending = tab.waitForEvent('download', {timeout: 15000});
-  await tab.locator('#download-calc').click();
+  await tab.locator('[data-do=pdf]').click();
   const artifact = await pending;
   assert.match(artifact.suggestedFilename(), /\.pdf$/);
   assert.equal(fs.readFileSync(await artifact.path()).subarray(0, 4).toString(), '%PDF');
-  await tab.waitForFunction(() => !document.querySelector('#download-calc').disabled);
+  await tab.waitForFunction(() => !document.querySelector('[data-do=pdf]').disabled);
 }
 
 async function blocked(tab) {
   let downloaded = false;
   tab.once('download', () => { downloaded = true; });
-  await tab.locator('#download-calc').click();
-  await tab.waitForFunction(() => document.querySelector('#pdf-status').textContent.includes('Обновите страницу'));
+  await tab.locator('[data-do=pdf]').click();
+  await tab.waitForFunction(() => document.querySelector('[data-do=pdf]').textContent.includes('Обновите страницу'));
   assert.equal(downloaded, false);
 }
 
@@ -79,9 +82,9 @@ async function blocked(tab) {
     await blocked(website);
 
     const active = await open(context, 'confirmed');
-    assert.match(await active.locator('#catalog-checked-at').textContent(), /Цены и наличие проверены.*МСК/);
+    assert.match(await active.locator('#plans .tag').first().textContent(), /Цены и наличие проверены.*МСК/);
     assert.doesNotMatch(await active.locator('#plans').textContent(), /Ассортимент уточняется|ошибка импорта/);
-    assert.equal(await active.locator('#price-range').inputValue(), price);
+    assert.equal(await active.locator('.chosen h3').textContent().then(t=>t.replace(/\D/g,'')), price);
     await download(active);
     publish(confirmed);
     await blocked(active);

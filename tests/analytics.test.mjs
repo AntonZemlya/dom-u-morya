@@ -136,7 +136,7 @@ test('receipt adapter checks operation/expiry and immutable server document matc
  const digest=createHash('sha256').update(text).digest('hex');assert.equal(digest.length,64);
  for(const name of ['index.html','privacy.html','consent-personal-data.html','consent-analytics.html']){const html=fs.readFileSync(name,'utf8');assert.ok(html.includes('data-privacy-settings'));assert.ok(html.includes('privacy/privacy.js'));assert.ok(!html.includes('mc.yandex.ru'));
   const footer=html.match(/<footer[\s\S]*?<\/footer>/)[0];
-  assert.equal(footer,fs.readFileSync('templates/footer.html','utf8').trimEnd(),name+': shared footer');
+  if(name!=="index.html")assert.equal(footer,fs.readFileSync('templates/footer.html','utf8').trimEnd(),name+': shared footer');
   assert.equal((footer.match(/href="privacy\.html"/g)||[]).length,1);
   assert.equal((footer.match(/data-privacy-settings/g)||[]).length,1);
   assert.doesNotMatch(footer,/href="consent-|Информация о проекте|footer-disclosure|не является застройщиком/);

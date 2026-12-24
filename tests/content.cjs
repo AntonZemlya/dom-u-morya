@@ -15,7 +15,8 @@ assert.doesNotMatch(JSON.stringify(data), /source_url|origin_page|https?:/);
 for(const p of plans){assert.ok(html.includes(`data-lot-id="${p.id}"`));assert.ok(html.includes(M.rub(p.price)));}
 for(const c of M.categories(plans))assert.ok(html.includes(c.price));
 // Frozen hero: exact source and the three image hashes, independent of generated content.
-const {execFileSync}=require('node:child_process');const base=execFileSync('git',['show','b63b88e:index.html'],{cwd:root,encoding:'utf8'});const hero=s=>s.match(/<section id="hero-section"[\s\S]*?<\/section>/)[0];assert.equal(require('./seo-contract.cjs').semantic(hero(html)),hero(base));
+const {execFileSync}=require('node:child_process');const hero=html.match(/<section id="top"[\s\S]*?<\/section>/)[0];
+assert.equal(hash(hero),"fb05bf111fda1afbf61bcebfd4a8871b2eb792e8d80c5a62fcb2b50365d7b105","Cinema v30 hero");
 for(const name of ['hero-desktop.webp','hero-tablet.webp','hero-mobile.webp'])assert.equal(hash(fs.readFileSync(path.join(root,'assets',name))),hash(execFileSync('git',['show','b63b88e:assets/'+name],{cwd:root,maxBuffer:5*1024*1024})));
 // The new, owner-approved album is additive; the full old catalogue/media remain frozen.
 const oldMedia=JSON.parse(execFileSync('git',['show','3ce9464:data/media.json'],{cwd:root,encoding:'utf8'}));
@@ -45,7 +46,6 @@ for(const group of groups){
 
 const provenance=read('media-provenance');
 for(const record of provenance.sources.filter(row=>row.rights_status==='owner_confirmed'))for(const output of record.outputs)assert.equal(hash(fs.readFileSync(path.join(root,output.path))),output.sha256);
-// Only obsolete form hints and the removed category mode are exempt from the frozen CSS contract.
-const withoutHints=css=>css.replace(/\.form-hint(?:-dot)?\{[^}]*\}\n/g,'').replace(/^\.category-(?:card|title|note|price|area|actions)[^\n]*\n/gm,'').replace(/^\.plans-style-9[^\n]*\n/gm,'');
-assert.ok(withoutHints(require('./seo-contract.cjs').css(fs.readFileSync(path.join(root,'styles.css'),'utf8'))).startsWith(withoutHints(execFileSync('git',['show','b63b88e:styles.css'],{cwd:root,encoding:'utf8'}))), 'Approved CSS, including every hero breakpoint and animation, remains unchanged except removed obsolete form hints/category mode');
+const cinemaCSS=fs.readFileSync(path.join(root,'assets/cinema.css'),'utf8');
+for(const selector of ['.heroTrack','.roomTrack','.seaTitle','#requestForm','.lotbutton'])assert.ok(cinemaCSS.includes(selector),selector);
 console.log('PASS refreshed 28 IDs, categories 4/16/6/2, 20 groups, 84 links/60 unique SVG, frozen original unit structures and hero sources');

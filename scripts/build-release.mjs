@@ -104,7 +104,7 @@ export async function buildRelease({sourceRoot = projectRoot, outputRoot = path.
       await fs.copyFile(path.join(sourceRoot, relative), target);
     }
     await generateSEO(staging,origin);
-    for(const name of ['styles.css','script.js','content-model.js','assets/fonts/fonts.css']) {const file=path.join(staging,name);await fs.writeFile(file,await optimizeText(name,await fs.readFile(file,'utf8')));}
+    for(const name of ['assets/cinema.css','styles.css','script.js','content-model.js','assets/fonts/fonts.css']) {const file=path.join(staging,name);await fs.writeFile(file,await optimizeText(name,await fs.readFile(file,'utf8')));}
     // Refresh the two catalog scripts together when a visitor navigates or reloads.
     const index = path.join(staging, 'index.html');
     let html = await fs.readFile(index, 'utf8');
@@ -115,7 +115,17 @@ export async function buildRelease({sourceRoot = projectRoot, outputRoot = path.
       if (!html.includes(reference)) throw new Error('Missing main catalog script: ' + name);
       html = html.replace(reference, 'src="' + name + '?v=' + version + '"');
     }
-    await fs.writeFile(index, html);
+    // Keep the entire approved personal consent wrapper intact (issue 75).
+    // Its unversioned resources revalidate through .htaccess.
+    for (const page of ['index.html','privacy.html','consent-analytics.html']) {
+      const file = path.join(staging,page);
+      let source = page === 'index.html' ? html : await fs.readFile(file,'utf8');
+      for (const [,url] of source.matchAll(/(?:href|src)="([\w./-]+\.(?:css|js))"/g)) {
+        const version = createHash('sha256').update(await fs.readFile(path.join(staging,url))).digest('hex').slice(0,16);
+        source = source.replaceAll('"'+url+'"','"'+url+'?v='+version+'"');
+      }
+      await fs.writeFile(file,source);
+    }
     await validateSEO(staging,origin);
     const result = await validateRelease(staging);
     await fs.rm(outputRoot, {recursive: true, force: true});

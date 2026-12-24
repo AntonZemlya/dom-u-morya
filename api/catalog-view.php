@@ -37,8 +37,17 @@ function current(): ?array {
     $raw = privateBytes($dir.'/snapshots/'.$version.'.json', MAX_SNAPSHOT_BYTES);
     if (!hash_equals($version, hash('sha256', $raw))) throw new \RuntimeException('Catalog checksum mismatch');
     $snapshot = json_decode($raw, true, 32, JSON_THROW_ON_ERROR);
-    if (($snapshot['schema'] ?? null) !== 1 || empty($snapshot['lots'])) {
+    if (($snapshot['schema'] ?? null) !== 1 || !is_array($snapshot['lots'] ?? null)) {
         throw new \RuntimeException('Unrecognized catalog snapshot');
+    }
+    if ($snapshot['lots'] === []) {
+        // Only accept an explicitly empty, internally consistent RPM snapshot.
+        if (($snapshot['browser'] ?? null) !== [] || ($snapshot['offers'] ?? null) !== [] || !is_string($snapshot['date'] ?? null)) {
+            throw new \RuntimeException('Inconsistent empty catalog');
+        }
+        $snapshot['catalog_html'] = $snapshot['unconfirmed_html'] = '<h2>Квартиры и цены</h2><p>Наличие уточняется.</p><span id="catalog-checked-at"></span>';
+        $snapshot['graph'] = [['@type'=>'ItemList','@id'=>'https://zhk-dom-umorya.ru/#plans','numberOfItems'=>0,'itemListElement'=>[]]];
+        $snapshot['calculator'] = ['labels'=>[], 'inputs'=>[]];
     }
     $checkedAt = $state['checked_at'] ?? 0;
     if (!is_int($checkedAt) || $checkedAt < 0) throw new \RuntimeException('Invalid catalog check time');
@@ -47,7 +56,7 @@ function current(): ?array {
     if (!is_int($publishedChecked) || $publishedChecked < 0 || $publishedChecked > $checkedAt) {
         throw new \RuntimeException('Invalid published offer check time');
     }
-    $trusted = ($state['source_ok'] ?? false) === true && $age >= 0 && $age <= 36 * 3600;
+    $trusted = $snapshot['lots'] !== [] && ($state['source_ok'] ?? false) === true && $age >= 0 && $age <= 36 * 3600;
     return [
         'version' => $version,
         'published_checked_at' => $publishedChecked,
@@ -88,14 +97,14 @@ function describePlans(string $markup, array $lots): string {
         '~(<a class="plan-thumb"[^>]* data-id="([^"]+)"[^>]*>\s*<img [^>]* alt=")[^"]*"~u',
         static function (array $match) use ($byId): string {
             $lot = $byId[$match[2]] ?? null;
-            if (!isset($lot['bedrooms'], $lot['area_m2'], $lot['number'])) return $match[0];
+            if (!isset($lot['bedrooms'], $lot['area_m2'], $lot['number'], $lot['floor'])) return $match[0];
             $type = match ((int)$lot['bedrooms']) {
                 0 => 'студия',
                 1 => 'квартира с 1 спальней',
                 default => 'квартира с '.$lot['bedrooms'].' спальнями',
             };
             $area = str_replace('.', ',', (string)$lot['area_m2']);
-            $alt = "Планировка с мебелью — $type № ".$lot['number'].", $area м², ЖК «Дом у моря», Мариуполь";
+            $alt = "Планировка с мебелью — $type № ".$lot['number'].", $area м², {$lot['floor']}-й этаж ЖК «Дом у моря»";
             return $match[1].htmlspecialchars($alt, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8').'"';
         }, $markup
     ) ?? $markup;
@@ -128,6 +137,10 @@ function render(string $html, array $active): string {
             }
             return $m[1].jsonScript($data).$m[3];
         });
+    if (!$snapshot['lots']) {
+        $html = substitute($html, '~(<section id="pricing">).*?(</section>)~s',
+            static fn(array $m): string => $m[1].'<h2>Способы покупки</h2>'.$m[2]);
+    }
     foreach ($snapshot['calculator']['labels'] as $id => $label) {
         $pattern = '~(<(?:span|div) id="'.preg_quote($id, '~').'"[^>]*>).*?(</(?:span|div)>)~s';
         $html = substitute($html, $pattern, static fn(array $m): string => $m[1].$label.$m[2]);

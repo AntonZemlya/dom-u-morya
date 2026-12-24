@@ -77,11 +77,11 @@ function firstGoal(goal){
 }
 document.addEventListener('input',event=>{
  if(!event.isTrusted)return;
- if(event.target.matches('#request-form :is(#name-input,#phone-input,#email-input)')&&event.target.value.trim())firstGoal('lead_form_start');
- if(event.target.matches('#price-range,#down-range,#term-range,#rate-range'))firstGoal('mortgage_engaged');
+ if(event.target.matches('#requestForm :is(#contactName,#contactPhone),#request-form :is(#name-input,#phone-input,#email-input)')&&event.target.value.trim())firstGoal('lead_form_start');
+ if(event.target.matches('#pricing input,#price-range,#down-range,#term-range,#rate-range'))firstGoal('mortgage_engaged');
 },true);
 document.addEventListener('click',event=>{
- if(event.isTrusted&&event.target.closest('[data-mortgage-program],#down-auto'))firstGoal('mortgage_engaged');
+ if(event.isTrusted&&event.target.closest('#pricing button[data-do=program],#pricing button[data-do=rateChoice],#pricing button[data-do=autofill],[data-mortgage-program],#down-auto'))firstGoal('mortgage_engaged');
 });
 document.addEventListener('dom:mortgage-discuss',()=>lifecycle.emit('mortgage_discuss'));
 for(const [dom,goal] of [['dom:lead-accepted','lead_accepted'],['dom:pdf-download','pdf_download'],['dom:plan-open','plan_open']])document.addEventListener(dom,()=>lifecycle.emit(goal));

@@ -2,7 +2,7 @@
 .firstChoice{display:flex;align-items:center;gap:18px;position:fixed;z-index:90;left:50%;transform:translateX(-50%);bottom:max(18px,env(safe-area-inset-bottom));width:min(820px,94vw);padding:19px 24px;max-height:82svh;overflow:auto}
 .firstChoice[hidden],body:has(dialog[open]) .firstChoice,body:has(.firstChoice:not([hidden])) .upsea{display:none}
 .seaChoice svg{color:#93682c;flex:none}
-.seaChoice strong{font-size:19px;letter-spacing:-.045em}
+.seaChoice strong{font-size:19px;letter-spacing:-.016em}
 .seaChoice p{font:500 14px/1.5 M,sans-serif;letter-spacing:-.01em;margin:4px 0 0}
 .seaChoice a{text-decoration:underline;text-underline-offset:3px;color:#245655}
 .seaChoices{display:flex;gap:8px;align-items:center}
@@ -11,7 +11,7 @@
 .seaChoice [data-pick=yes]{background:linear-gradient(135deg,#2c6766,#10353c);color:white}
 dialog.choicePanel{width:min(475px,94vw);max-height:90svh;padding:30px;text-align:left;margin:auto}
 .choicePanel::backdrop{background:#051f2577;backdrop-filter:blur(7px)}
-.choicePanel h2{font:600 clamp(26px,4vw,34px)/1.1 M,sans-serif;letter-spacing:-.05em;margin:10px 0 18px}
+.choicePanel h2{font:600 clamp(26px,4vw,34px)/1.1 M,sans-serif;letter-spacing:-.016em;margin:10px 0 18px}
 .choicePanel .seaStatus{font-size:17px;font-weight:700}
 .choicePanel p{margin:12px 0}
 .choicePanel .seaChoices{margin-top:24px}

@@ -405,3 +405,13 @@ body header button.menu{opacity:1;gap:10px;letter-spacing:0;border-color:#fff6;b
  .menuGlyph{width:21px;height:21px}
 }
 .navdlg .navtitle .seaName{display:grid;opacity:1}.navdlg .navtitle .seaTitle{display:block;opacity:1}
+
+/* Cinematic headings: keep the display face open at all sizes. */
+body[data-theme="1"] .cinema h1.projectTitle{letter-spacing:-.035em;word-spacing:normal}
+body[data-theme="1"] :is(h2,h3,h4),body[data-theme="1"] :is(#progress .heading,#developer,#faq) h2{letter-spacing:-.018em;line-height:1.12;overflow-wrap:break-word}
+body[data-theme="1"] :is(.lotbutton>b,.lotbottom strong,.ways b,.pairPlan strong,.pairPlan>b,.amount strong,.costLine strong){letter-spacing:-.016em}
+@media(max-width:740px){
+ body[data-theme="1"] .cinema h1.projectTitle{font-size:15.2vw}
+ body[data-theme="1"] :is(#progress .heading,#developer,#faq) h2{font-size:clamp(30px,8.85vw,58px)}
+}
+.cinema .projectTitle .wordmark{padding-inline-end:.06em}

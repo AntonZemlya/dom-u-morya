@@ -14,7 +14,7 @@ header img{width:160px;display:block;filter:brightness(0) invert(1)}
 header a{color:inherit;text-decoration:none}
 header a:last-child{padding:10px 20px;border:1px solid #fff6;border-radius:32px}
 .legal-intro{background:radial-gradient(ellipse at 92% 120%,#396564,transparent 65%),#10252b;color:#f8f6ec;padding:clamp(38px,6vw,88px) max(5vw,calc((100vw - 1200px)/2))}
-h1,h2{font-weight:550;line-height:1.08;letter-spacing:-.056em;text-wrap:balance;margin:0}
+h1,h2{font-weight:550;line-height:1.14;letter-spacing:-.016em;overflow-wrap:break-word;text-wrap:balance;margin:0}
 h1{font-size:clamp(31px,5.1vw,76px);max-width:23ch}
 .legal-lead{max-width:62ch;margin:26px 0;font-size:clamp(17px,1.4vw,21px)}
 .legal-date,.legal-toc p{font-size:12px;font-weight:700;letter-spacing:.1em;text-transform:uppercase;margin:0;color:#f1d29e}

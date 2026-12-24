@@ -48,3 +48,17 @@ dialog[open] button:is(.close.round,.dismissChoice):active{scale:.91}
 @media(prefers-reduced-motion:reduce){
 dialog[open] button:is(.close.round,.dismissChoice),dialog[open] button:is(.close.round,.dismissChoice) svg *{animation:none!important;transition:none!important;scale:1!important;transform:none!important}
 }
+
+/* Cinema R2 */
+@media(min-width:741px){
+ body[data-theme] header .brand{font-size:clamp(17px,1.42vw,19px)}
+}
+html:not([data-key-nav]) body :is(button,a,select,summary,[tabindex],input:is([type=checkbox],[type=radio],[type=range])):focus,
+html:not([data-key-nav]) .capitalSwitch:has(:focus){outline:none!important}
+html[data-key-nav] body :is(button,a,select,summary,[tabindex]):focus-visible{outline:2px solid currentColor;outline-offset:2px}
+html[data-key-nav] body dialog[open] button:is(.close.round,.dismissChoice):focus-visible{outline:2px solid #bf9147;outline-offset:2px}
+@media(hover:hover) and (prefers-reduced-motion:no-preference){
+ dialog[open] button:is(.close.round,.dismissChoice) svg{transition:transform .55s cubic-bezier(.22,.7,.21,1)}
+ dialog[open] button:is(.close.round,.dismissChoice):hover svg{transform:rotate(90deg)}
+}
+

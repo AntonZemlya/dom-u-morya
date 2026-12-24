@@ -482,7 +482,7 @@ function results(){let a=list();return `<div class="count">Найдено · ${a
 
 
 
-function show(html,cls=''){closeDeck();dlg.className=cls;dlg.setAttribute('aria-label',cls==='navdlg'?'Меню сайта':cls==='light'?'Просмотр изображения':'Дом у моря');$('article').innerHTML=html;if(!dlg.open)dlg.showModal();dlg.scrollTop=0}
+function show(html,cls=''){closeDeck();dlg.className=cls;dlg.setAttribute('aria-label',cls==='navdlg'?'Меню сайта':cls==='light'?'Просмотр изображения':'Дом у моря');$('article').innerHTML=html;if(!dlg.open)dlg.showModal();else{const icon=dlg.querySelector(".close svg");if(icon)icon.replaceWith(icon.cloneNode(true))}dlg.scrollTop=0}
 
 
 const sections={rental,about,place:locationPart,finish,gallery:album,plans,pricing,progress,developer,faq,contacts}

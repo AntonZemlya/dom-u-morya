@@ -34,3 +34,12 @@
  addEventListener('pageshow',()=>{value=read();render()})
  render()
 })()
+
+
+// Pointer activation and Escape restore focus without painting a keyboard ring.
+document.addEventListener('pointerdown',()=>document.documentElement.removeAttribute('data-key-nav'),true)
+document.addEventListener('keydown',e=>{
+ if(e.key==='Escape'||e.key==='Tab'||e.key.startsWith('Arrow'))
+  document.documentElement.toggleAttribute('data-key-nav',e.key!=='Escape')
+},true)
+

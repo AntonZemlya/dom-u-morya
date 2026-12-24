@@ -1,0 +1,170 @@
+/* One semantic title. The city shares the small line with the abbreviation. */
+h1.projectTitle{display:grid;grid-template-columns:max-content 1fr;width:max-content;max-width:100%;align-items:center;row-gap:clamp(12px,1.4vw,25px)}
+.projectTitle .abbr,.projectTitle .city{font:700 clamp(11px,.88vw,16px)/1.4 M,Arial,sans-serif;letter-spacing:.15em;text-transform:uppercase;display:flex;align-items:center;white-space:nowrap;margin:0}
+.projectTitle .abbr{grid-area:1/1}
+.projectTitle .city{grid-area:1/2}
+.projectTitle .city:before{content:'';margin-inline:13px;width:32px;height:1px;background:currentColor;opacity:.72}
+.projectTitle .wordmark{display:block;grid-area:2/1/3/3;white-space:nowrap}
+.cinema .projectTitle .abbr{margin-left:.5vw}
+.riv .projectTitle{margin-inline:auto;grid-template-columns:1fr 1fr}
+.riv .projectTitle .abbr{justify-self:end;transform:translateX(-44px)}
+.riv .projectTitle .city{transform:translateX(-44px)}
+body[data-theme="2"] .projectTitle{row-gap:3px}
+.mast .projectTitle .abbr,.mast .projectTitle .city{font-size:clamp(10px,.8vw,15px)}
+.navmore button{text-align:left}
+.navmore button:hover{opacity:.68}
+.upsea{position:fixed;z-index:10;right:clamp(15px,2.4vw,52px);bottom:max(18px,env(safe-area-inset-bottom));display:flex;gap:11px;align-items:center;flex-direction:row-reverse;padding:6px 6px 6px 19px;border-radius:60px;background:#fffaf0f2;color:#253835;box-shadow:0 6px 35px #0e222821,inset 0 0 0 1px #13241c20;font:650 14px/1 M;opacity:0;visibility:hidden;transform:translateY(12px);transition:opacity .28s,transform .33s,visibility .3s;backdrop-filter:blur(14px)}
+.upsea.visible{opacity:1;visibility:visible;transform:none}
+.upsea svg{width:44px;height:44px;display:block}
+.upsea .progressArc{stroke-dashoffset:var(--remaining,100);stroke-linecap:round}
+.upsea .sun{transition:transform .65s var(--ease)}
+.upsea:hover .sun{transform:translateY(-3px)}
+[data-theme="1"] .upsea{color:#fff4db;background:#10252dea;box-shadow:0 8px 32px #0519221a,inset 0 0 0 1px #ffffff38}
+[data-theme="1"] .upsea .sun{color:#efc58d}
+[data-theme="2"] .upsea{border-radius:8px;background:#faf9f5f5}
+[data-theme="2"] .upsea .sun{color:#9e371d}
+body:has(.fold) .upsea{bottom:86px}
+body:has(dialog[open]) .upsea{visibility:hidden}
+body[data-theme] #rental{display:grid;grid-template-columns:1fr 1.06fr;gap:clamp(58px,8vw,170px);align-items:center;background:#e8e4da;color:#202e2f;--line:#142a2a3d;--accent:#253836;--contrast:white}
+.rentArt{position:relative;align-self:stretch;overflow:hidden;min-height:44vw}
+.rentArt img{position:absolute;inset:0;object-fit:cover}
+.rentNote{position:absolute;inset:auto 0 0;padding:72px 24px 24px;color:white;font-size:13px;line-height:1.55;background:linear-gradient(transparent,#131d1fc2)}
+.rentCopy{max-width:760px;padding:1.5vw 0}
+.rentCopy h2{font-size:clamp(47px,4.7vw,100px);line-height:1.04}
+.rentIntro{font-size:clamp(19px,1.55vw,28px);line-height:1.56;margin:28px 0 48px;max-width:43ch}
+.rentStep+.rentStep{margin-top:32px}
+.rentStep h3{font-size:clamp(22px,1.85vw,38px);letter-spacing:-.04em;margin-bottom:12px}
+.rentStep p{font-size:clamp(16px,1.15vw,22px);max-width:54ch;line-height:1.7}
+.rentActions{display:flex;flex-wrap:wrap;gap:20px 30px;align-items:center;margin-top:45px}
+[data-theme="1"] .rentArt{margin-left:calc(-1 * var(--x))}
+body[data-theme="2"] #rental{background:#dce1dc;grid-template-columns:1.08fr 1fr}
+[data-theme="2"] .rentArt{order:1}
+[data-theme="2"] .rentCopy h2{font-size:clamp(56px,6.4vw,130px)}
+[data-theme="2"] .rentStep h3{font-family:M;text-transform:none;font-weight:650}
+body[data-theme="3"] #rental{background:#183c32;color:#fff8e7}
+[data-theme="3"] .rentArt{border-radius:50% 50% 0 0/30% 30% 0 0}
+[data-theme="3"] .rentCopy h2{font-style:italic;line-height:1.07;font-size:clamp(52px,5.25vw,125px)}
+[data-theme="3"] .rentStep h3{font-size:clamp(26px,2vw,42px)}
+#faq{grid-template-columns: .82fr 1.18fr}
+.answers summary{line-height:1.35;align-items:baseline;gap:22px;font-size:clamp(18px,1.48vw,30px)}
+.answers summary:after{font:400 1.2em/1 M}
+.answers details{padding-block:26px}
+.answers p{max-width:56ch;line-height:1.75;margin:20px 30px 6px 0;font-size:clamp(16px,1.14vw,21px)}
+.answers .line{line-height:1.5;text-align:left}
+.answers button.line,.answers a[href="#rental"]{display:block;width:fit-content;margin-top:17px}
+.answers details[open] summary{font-weight:700}
+.answers details{scroll-margin-top:90px}
+dialog.request{width:min(1020px,94vw);max-width:94vw;max-height:94svh;color:#182a2d;background:#faf8f3;border-radius:20px;box-shadow:0 26px 130px #0005}
+.request .close{position:absolute;top:15px;right:15px;margin:0;border-color:#263e392d;background:#faf8f3ec;color:#19332f;font-size:26px;width:40px;height:40px}
+.request article{display:grid;grid-template-columns:39% 61%;padding:0;align-items:stretch}
+.requestView{min-height:550px;position:relative;isolation:isolate;color:white;overflow:hidden}
+.requestView>img,.requestView:before{position:absolute;inset:0;z-index:-2}
+.requestView:before{content:'';background:linear-gradient(#1b2b30a8,transparent 37%,transparent 55%,#0a1c24c2);z-index:-1}
+.requestView>div{position:absolute;inset:0;display:flex;flex-direction:column;justify-content:space-between;padding:clamp(26px,3vw,54px)}
+.requestView .requestLogo{width:min(92%,208px);height:auto;filter:brightness(0) invert(1)}
+.requestView span{font-size:16px;line-height:1.55}
+.requestBody{min-width:0;padding:clamp(46px,4vw,75px) clamp(36px,4.3vw,84px);align-self:center}
+.requestBody .tag{font-weight:700;font-size:11px;color:#51655c;margin-bottom:24px;padding-right:25px}
+.requestBody h3{font-size:clamp(40px,4vw,62px);line-height:1.04;letter-spacing:-.061em}
+.requestBody p.requestText{font-size:17px;line-height:1.55;margin:18px 0 0;max-width:42ch}
+.requestBody .requestInfo{background:#233e380b;border-left:2px solid #536a64;padding:12px 15px;line-height:1.65;font-size:15px;margin-top:18px;font-weight:600}
+#requestForm{margin:28px 0 0}
+#requestForm label{font-size:14px;font-weight:650;display:block;margin-bottom:8px}
+#requestForm label:not(:first-child){margin-top:20px}
+#requestForm input:not([type=checkbox]){background:white;border:1px solid #233b392d;padding:15px 18px;font-size:18px;line-height:1.3;letter-spacing:-.016em;display:block;width:100%;border-radius:10px;cursor:text;color:#152829;transition:border-color .2s}
+#requestForm input::placeholder{color:#6e7676;opacity:1}
+#requestForm input:focus-visible{outline:2px solid #395e58;outline-offset:1px}
+#requestForm #contactPhone{font-variant-numeric:tabular-nums;letter-spacing:.018em}
+#requestForm label.agreement{display:flex;align-items:center;gap:12px;line-height:1.5;font-size:14px;font-weight:500;cursor:pointer}
+#requestForm input[type=checkbox]{margin:0;width:20px;height:20px;flex-shrink:0;accent-color:#233a37}
+#requestForm .agreement a{text-decoration:underline;text-decoration-color:#29484482;text-underline-offset:3px}
+#requestForm .validation{color:#9d321d;font-size:14px;font-weight:600}
+#requestForm input[aria-invalid=true]{border-color:#b44025}
+#requestForm small:not([hidden]){display:block;margin-top:8px}
+.requestBody .checkRequest{margin-top:20px;min-height:54px;width:100%;color:#fff;background:#1a3033;font-size:16px;font-weight:650;border-radius:70px}
+.requestBody .checkRequest:hover{background:#304946}
+#requestForm .demoNote{font-size:13px;color:#506461;text-align:center;padding-top:4px}
+[data-theme="2"] dialog.request,[data-theme="2"] .requestBody .checkRequest,[data-theme="2"] #requestForm input{border-radius:3px}
+[data-theme="2"] .requestView>img{object-position:72% center}
+[data-theme="2"] .requestBody h3{letter-spacing:-.035em;font-size:clamp(38px,3.8vw,60px)}
+[data-theme="2"] .requestBody .checkRequest{background:#232827}
+[data-theme="3"] dialog.request{background:#fffaf0;color:#153a30}
+[data-theme="3"] .requestView{margin:22px 0 22px 22px;border-radius:190px 190px 8px 8px}
+[data-theme="3"] .requestView>div{padding-top:120px;align-items:center;text-align:center}
+[data-theme="3"] .requestView>img{object-position:35% center}
+[data-theme="3"] .requestBody .checkRequest{background:#20493d}
+@media(max-width:1050px){
+ body[data-theme] #rental{grid-template-columns:1fr;gap:0}
+ .rentCopy{display:contents}
+ .rentCopy .tag{order:-3}
+ .rentCopy h2{order:-2;max-width:17ch}
+ .rentCopy .rentIntro{order:-1;max-width:55ch;margin:26px 0 40px}
+ body[data-theme] .rentArt{margin:0 0 38px;order:0;height:clamp(340px,59vw,580px);border-radius:0}
+ body[data-theme="3"] .rentArt{border-radius:64px 64px 0 0}
+ .rentArt img{object-position:50% 61%}
+ .rentStep p{max-width:65ch}
+ #faq{grid-template-columns:1fr;gap:40px}
+ .request article{grid-template-columns:33% 67%}
+ .requestBody{padding:42px 38px}
+ .requestBody .tag{font-size:10px}
+ .requestView>div{padding:22px}
+ .requestView span{font-size:14px}
+ .navmore{gap:12px 17px;font-size:14px}
+}
+@media(max-width:710px){
+ .upsea{bottom:calc(74px + env(safe-area-inset-bottom));padding:4px;border-radius:50%}
+ .upsea svg{width:42px;height:42px}
+ .upsea span{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
+ .mast .projectTitle{row-gap:7px}
+ body[data-theme] .rentCopy h2{font-size:clamp(42px,10vw,62px)}
+ .rentCopy .rentIntro{font-size:18px;line-height:1.55;margin:22px 0 32px}
+ .rentStep h3{font-size:23px;margin-bottom:10px;line-height:1.15}
+ body[data-theme] .rentArt{height:94vw;margin-bottom:36px}
+ .rentActions{margin-top:34px}
+ .rentActions .pill{white-space:normal;line-height:1.35;font-size:14px}
+ .answers details{padding-block:22px}
+ .answers p{margin-right:5px}
+ .request article{display:block}
+ body[data-theme] .requestView{min-height:0;margin:0;border-radius:0;height:clamp(86px,16svh,148px)}
+ body[data-theme] .requestView>div{padding:0 24px;align-items:flex-start;justify-content:center}
+ .requestView>div span{display:none}
+ .requestView>img{object-position:center 45%}
+ .requestView:before{background:linear-gradient(90deg,#0b161a9e,transparent)}
+ .requestView .requestLogo{width:156px}
+ body[data-theme] .requestBody{padding:26px 24px 28px}
+ .requestBody .tag{display:none}
+ body[data-theme] .requestBody h3{font-size:clamp(32px,8.4vw,44px)}
+ .requestBody p.requestText{font-size:16px;margin-top:13px}
+ #requestForm{margin-top:20px}
+ #requestForm label:not(:first-child){margin-top:16px}
+ #requestForm input:not([type=checkbox]){font-size:16px;padding:13px 15px}
+ .requestBody .checkRequest{margin-top:14px;min-height:50px}
+ .request .close{top:12px;right:12px}
+ .requestBody .requestInfo{font-size:14px}
+ #requestForm .demoNote{font-size:12px}
+ .navmore{gap:14px}
+}
+@media(prefers-reduced-motion:reduce){.upsea,.upsea .sun{transition:none}}
+#requestForm small[hidden]{display:none}
+#requestForm small{opacity:1}
+#requestForm label.agreement{align-items:flex-start}
+#requestForm input[type=checkbox]{margin-top:1px}
+.cinema .projectTitle .abbr{padding-left:.5vw;margin:0}
+#faq .faqIntro{max-width:36ch;line-height:1.55;font-size:clamp(17px,1.3vw,24px);margin-top:32px}
+#faq .faqIntro+.line{margin-top:18px}
+@media(max-width:740px){#faq .faqIntro{margin-top:22px}}
+/* Give the two preview controls a shared bottom edge, away from the copy. */
+@media(max-width:710px){
+ body:not(:has(.fold)) .upsea{bottom:max(10px,env(safe-area-inset-bottom));right:10px;padding:3px}
+ .upsea svg{width:38px;height:38px}
+ body:has(.upsea.visible) aside:not(.fold){left:calc(50% - 25px)}
+}
+@media(max-width:400px){
+ body:not(:has(.fold)) .upsea{right:7px;bottom:max(11px,env(safe-area-inset-bottom))}
+ body:has(.upsea.visible) aside:not(.fold){left:calc(50% - 23px)}
+ .upsea svg{width:35px;height:35px}
+}
+@media(max-width:355px){
+ body:has(.upsea.visible) aside:not(.fold) button{font-size:10px;padding-inline:4px}
+ body:has(.upsea.visible) aside:not(.fold) button:last-child{font-size:16px}
+}

@@ -1,0 +1,50 @@
+.seaChoice{box-sizing:border-box;font:500 15px/1.5 M,sans-serif;letter-spacing:-.02em;color:#173338;background:linear-gradient(125deg,#fffdf5,#f1ede2);border:1px solid #fff9;border-radius:22px;box-shadow:0 12px 48px #071d2338,0 2px 6px #03151617}
+.firstChoice{display:flex;align-items:center;gap:18px;position:fixed;z-index:90;left:50%;transform:translateX(-50%);bottom:max(18px,env(safe-area-inset-bottom));width:min(820px,94vw);padding:19px 24px;max-height:82svh;overflow:auto}
+.firstChoice[hidden],body:has(dialog[open]) .firstChoice,body:has(.firstChoice:not([hidden])) .upsea{display:none}
+.seaChoice svg{color:#93682c;flex:none}
+.seaChoice strong{font-size:19px;letter-spacing:-.045em}
+.seaChoice p{font:500 14px/1.5 M,sans-serif;letter-spacing:-.01em;margin:4px 0 0}
+.seaChoice a{text-decoration:underline;text-underline-offset:3px;color:#245655}
+.seaChoices{display:flex;gap:8px;align-items:center}
+.seaChoice button{font:650 14px M,sans-serif;color:inherit;cursor:pointer;background:transparent;border:1px solid #45606366;border-radius:50px;padding:0 18px;height:46px;white-space:nowrap;transition:box-shadow .3s}
+.seaChoice button:hover{box-shadow:0 3px 12px #16444635}
+.seaChoice [data-pick=yes]{background:linear-gradient(135deg,#2c6766,#10353c);color:white}
+dialog.choicePanel{width:min(475px,94vw);max-height:90svh;padding:30px;text-align:left;margin:auto}
+.choicePanel::backdrop{background:#051f2577;backdrop-filter:blur(7px)}
+.choicePanel h2{font:600 clamp(26px,4vw,34px)/1.1 M,sans-serif;letter-spacing:-.05em;margin:10px 0 18px}
+.choicePanel .seaStatus{font-size:17px;font-weight:700}
+.choicePanel p{margin:12px 0}
+.choicePanel .seaChoices{margin-top:24px}
+.choicePanel button.dismissChoice{position:absolute;top:15px;right:15px;width:40px;height:40px;padding:0;font-size:23px}
+.choicePanel [data-pick]{flex:1}
+@media(max-width:720px){
+.firstChoice{display:grid;grid-template-columns:30px 1fr;padding:16px;gap:12px;bottom:max(10px,env(safe-area-inset-bottom))}
+.firstChoice svg{align-self:start;width:28px;height:28px}
+.firstChoice strong{font-size:17px}.firstChoice p{font-size:13px}
+.firstChoice .seaChoices{grid-column:1/-1}.seaChoice [data-pick]{flex:1;padding:0 9px}
+dialog.choicePanel{padding:21px}}
+html:has(dialog:modal){overflow:hidden!important;scrollbar-width:none;scrollbar-gutter:auto}html:has(dialog:modal)::-webkit-scrollbar{display:none}
+
+/* Общая кнопка закрытия */
+dialog[open] button:is(.close.round,.dismissChoice){
+ display:grid;place-items:center;box-sizing:border-box;cursor:pointer;
+ width:44px;height:44px;min-width:44px;min-height:44px;padding:0;
+ background:linear-gradient(145deg,#285255,#102b30 75%);color:#fffdf2;
+ border:0;border-radius:50%;box-shadow:inset 0 0 0 1px #fff5,0 3px 14px #06212833;
+ transition:box-shadow .3s,scale .2s;touch-action:manipulation
+}
+dialog[open] button:is(.close.round,.dismissChoice) svg{width:44px;height:44px;display:block;pointer-events:none;color:inherit;transform:none}
+dialog[open] button:is(.close,.dismissChoice) svg path{stroke:currentColor;stroke-width:1.75;stroke-dasharray:20;animation:drawSeaX .42s ease-out backwards}
+dialog[open] button:is(.close,.dismissChoice) svg path:last-child{animation-delay:.09s}
+dialog[open] button:is(.close,.dismissChoice) svg circle{transform-origin:22px 22px;transform:rotate(-25deg);transition:transform .65s cubic-bezier(.22,.7,.21,1);animation:seaOrbit .56s ease-out}
+@keyframes drawSeaX{from{stroke-dashoffset:20}to{stroke-dashoffset:0}}
+@keyframes seaOrbit{from{stroke-dashoffset:34;opacity:.1}to{stroke-dashoffset:0;opacity:1}}
+dialog[open] button:is(.close.round,.dismissChoice):focus-visible{outline:2px solid #d6aa59;outline-offset:3px}
+@media(hover:hover){
+dialog[open] button:is(.close.round,.dismissChoice):hover svg circle{transform:rotate(65deg)}
+dialog[open] button:is(.close.round,.dismissChoice):hover{box-shadow:inset 0 0 0 1px #fff6,0 5px 16px #06212855}
+}
+dialog[open] button:is(.close.round,.dismissChoice):active{scale:.91}
+@media(prefers-reduced-motion:reduce){
+dialog[open] button:is(.close.round,.dismissChoice),dialog[open] button:is(.close.round,.dismissChoice) svg *{animation:none!important;transition:none!important;scale:1!important;transform:none!important}
+}

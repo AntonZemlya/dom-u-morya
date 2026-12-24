@@ -1,0 +1,31 @@
+/* Each track is its own stacking context, underneath permanent controls. */
+.heroTrack,.light .scene-pane,.heroTrack .scene-pane{position:absolute;inset:0}
+.heroTrack,.folioTrack{isolation:isolate;overflow:hidden}
+.heroTrack{pointer-events:none}
+.scene-pane{mask-repeat:no-repeat;overflow:hidden}
+.scene-pane[hidden]{display:none!important}
+.swipable,.swipable .peek{touch-action:pan-y pinch-zoom;user-select:none;-webkit-user-select:none;cursor:grab}
+.swipable img{-webkit-user-drag:none}
+.swipable.dragging,.swipable.dragging *{cursor:grabbing!important}
+.swipable:focus-visible{outline:2px solid currentColor;outline-offset:-4px}
+/* Only the central photograph changes dimensions. */
+#gallery .spread{
+ --vertical:min(37vw,53svh,615px);
+ grid-template-columns:minmax(0,1fr) calc(var(--center) * (1 - var(--portrait)) + var(--vertical) * var(--portrait)) minmax(0,1fr)
+}
+@media(max-width:1000px){#gallery .spread{--vertical:40vw}}
+@media(max-width:740px){#gallery .spread{--vertical:52vw}}
+.folioTrack,.folioTrack>.scene-pane{position:absolute;inset:0}
+.folioTrack>.scene-pane>img{display:block;width:100%;height:100%;object-fit:cover;object-position:center}
+#gallery .spread>.viewer{grid-column:2;grid-row:1}
+#gallery .spread .enlarge{z-index:3}
+.heroTrack .reflection,.folioTrack .reflection{position:absolute;inset:0;z-index:2;pointer-events:none;opacity:0;background:linear-gradient(90deg,transparent 35%,#fff5d828 44%,#ffeed18f 50%,#fae2ad42 56%,transparent 65%);mix-blend-mode:screen}
+.light .scene-pane{background:#151816}
+body[data-theme] #top .heroTrack .scene-pane:not(.original) picture img{object-position:center}
+.miniReel{position:absolute;right:var(--x);top:6%;color:white;z-index:2;background:#10232885;backdrop-filter:blur(14px);border:1px solid #fff4;padding:5px;border-radius:4px}
+.miniReel .controls{gap:10px;font:500 12px M;letter-spacing:.04em}
+#top .miniReel .tool{width:40px;height:40px;border:0;color:white;display:grid;place-items:center}
+#top .miniReel .tool:hover{background:#fff2}
+[data-theme="3"] .miniReel{top:auto;bottom:92px;border-radius:40px}
+@media(max-width:1110px){[data-theme="3"] .miniReel{bottom:calc(88px + 17svh);left:50%;right:auto;transform:translateX(-50%)}}
+@media(max-width:700px){[data-theme="3"] .miniReel{bottom:202px}}

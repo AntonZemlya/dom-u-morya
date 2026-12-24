@@ -14,7 +14,7 @@ const {root,server,browser,stable}=require('./helpers.cjs')
      const text=await footer.textContent()
      for(const part of ['© 2026 ЖК «Дом у моря»','Информация не является публичной офертой'])assert.ok(text.includes(part),part)
      assert.doesNotMatch(text,/Агентство недвижимости|Застройщик ЖК|Саврасова|ОГРНИП|ИНН/)
-     for(const selector of ['a[href="tel:+79529568875"]','a[href="mailto:info@anyara.ru"]','a[href="privacy.html"]','[data-privacy-settings]']){
+     for(const selector of ['a[href="tel:+79529568875"]','a[href="mailto:info@anyara.ru"]',...(file==='index.html'?['a[href="privacy.html"]']:[]),'[data-privacy-settings]']){
        const el=footer.locator(selector)
        assert.equal(await el.count(),1)
        assert.ok(await el.isVisible())
@@ -27,7 +27,11 @@ const {root,server,browser,stable}=require('./helpers.cjs')
      await p.keyboard.press('Escape')
      if(file==='index.html')assert.equal(await footer.locator('.brand').innerHTML(),await p.locator('header .brand').innerHTML())
      else {
-       await p.locator('footer img').evaluate(i=>i.decode())
+       assert.equal(await p.locator('header .brand .seaMark').count(),1)
+       assert.deepEqual(await p.locator('header a').allTextContents().then(a=>a.slice(1)),['На главную'])
+       assert.equal(await p.locator('header .header-cta').getAttribute('href'),'/')
+       assert.equal(await footer.locator('img').count(),0)
+       assert.ok((await p.locator('.legal-intro').boundingBox()).height<400)
        assert.ok((await p.textContent('main')).includes('366210396814'))
      }
    }

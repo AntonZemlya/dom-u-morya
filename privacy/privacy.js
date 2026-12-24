@@ -80,9 +80,14 @@ document.addEventListener('input',event=>{
  if(event.target.matches('#requestForm :is(#contactName,#contactPhone),#request-form :is(#name-input,#phone-input,#email-input)')&&event.target.value.trim())firstGoal('lead_form_start');
  if(event.target.matches('#pricing input,#price-range,#down-range,#term-range,#rate-range'))firstGoal('mortgage_engaged');
 },true);
+// The masked phone field handles digit insertion before the native input event.
+document.addEventListener('beforeinput',event=>{
+ if(event.isTrusted&&event.target.matches('#contactPhone')&&event.inputType==='insertText'&&/\d/.test(event.data||''))firstGoal('lead_form_start');
+},true);
+// Capture before the calculator replaces the clicked button.
 document.addEventListener('click',event=>{
  if(event.isTrusted&&event.target.closest('#pricing button[data-do=program],#pricing button[data-do=rateChoice],#pricing button[data-do=autofill],[data-mortgage-program],#down-auto'))firstGoal('mortgage_engaged');
-});
+},true);
 document.addEventListener('dom:mortgage-discuss',()=>lifecycle.emit('mortgage_discuss'));
 for(const [dom,goal] of [['dom:lead-accepted','lead_accepted'],['dom:pdf-download','pdf_download'],['dom:plan-open','plan_open']])document.addEventListener(dom,()=>lifecycle.emit(goal));
 document.addEventListener('click',e=>{const target=e.target.closest('[data-privacy-settings]');if(target){e.preventDefault();open(target);}const choice=e.target.closest('[data-privacy-choice]');if(choice){controller.choose(choice.dataset.privacyChoice);}});

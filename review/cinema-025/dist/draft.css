@@ -415,3 +415,13 @@ body[data-theme="1"] :is(.lotbutton>b,.lotbottom strong,.ways b,.pairPlan strong
  body[data-theme="1"] :is(#progress .heading,#developer,#faq) h2{font-size:clamp(30px,8.85vw,58px)}
 }
 .cinema .projectTitle .wordmark{padding-inline-end:.06em}
+
+.navdlg .navfoot .phone{display:inline-flex;align-items:center;justify-content:center;gap:10px;min-height:48px;color:#fffaf2;font:700 clamp(17px,1.3vw,20px)/1.2 M,Arial,sans-serif;transition:color .3s,border-color .3s,background-color .3s}
+.navfoot .phone svg{width:23px;height:23px;flex:none}
+.navfoot .phone:is(:hover,:focus-visible){color:#ffda99;opacity:1;border-color:#ffda99}
+@media(hover:hover) and (prefers-reduced-motion:no-preference){.navfoot .phone:hover svg{transform:rotate(-12deg)}}
+@media(max-width:740px){
+ .navdlg .navfoot{display:grid;grid-template-columns:1fr;gap:12px;padding-top:18px}
+ .navdlg .navfoot .phone{border:1px solid #edcd9466;border-radius:50px;background:#ffda9909;min-height:52px;font-size:18px}
+ .navdlg .navfoot .navbook{width:100%;justify-content:center}
+}

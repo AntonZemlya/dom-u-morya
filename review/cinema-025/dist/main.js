@@ -26,7 +26,7 @@ function menu(){
  <div class="navtitle">${jump('top',seaBrand,'brand')}<span class="navCity">Мариуполь</span></div>
  <div class="navmain">${order().filter(k=>['about','plans','pricing','gallery','place','finish'].includes(k)).map(item).join('')}</div>
  <div class="navmore">${['rental','progress','remote','developer','faq','contacts'].map(item).join('')}</div>
- <div class="navfoot"><a href="tel:+79529568875">+7 (952) 956-88-75</a>${btn('lead',tideLabel,'pill navbook tide')}</div></div>`,'navdlg')
+ <div class="navfoot">${callLink}${btn('lead',tideLabel,'pill navbook tide')}</div></div>`,'navdlg')
 }
 function reel(){let n=(scene+1)%scenes.length;return `<div class="sceneNav">${btn('scene',photo(scenes[n][0])+`<span>Далее · ${num(n+1)} / 05<br><b>${scenes[n][1]}</b></span>`,'nextpic',1)}${control('prev','Предыдущий кадр','scene',-1)}${control('next','Следующий кадр','scene',1)}</div>`}
 function album(){
@@ -416,7 +416,8 @@ const seaBrand=`<svg class="seaMark" viewBox="0 0 64 52" fill="none" aria-hidden
  <path fill="currentColor" d="M0 44Q14 32 34 40T64 40Q53 51 32 44T0 44ZM4 47Q14 39 31 46T56 47Q47 55 30 49T4 47Z"/>
 </svg><span class="seaName"><span class="seaTitle">Дом у моря</span><i aria-hidden="true"></i><small>Жилой комплекс</small></span>`
 const receiver='<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M7.6 3.2c-.9-1.6-4.9.4-4.9 2.8 0 6.4 8.6 15.1 15.2 15.1 2.4 0 4.3-3.9 2.8-4.9l-3.6-2a1.6 1.6 0 0 0-2 .3l-1.5 1.6a16.2 16.2 0 0 1-5.8-5.8l1.5-1.6a1.65 1.65 0 0 0 .3-2z"/><path d="M14 3a8 8 0 0 1 7 7M14 7a4 4 0 0 1 3 3"/></svg>'
-function header(){return `<header>${jump('top',seaBrand,'brand')}<nav>${choose(['about','place','finish','plans'],['plans','pricing','progress','contacts'],['place','about','gallery','plans']).map(k=>jump(k,groups[k])).join('')}</nav><div class="right"><a class="phone" aria-label="Позвонить +7 (952) 956-88-75" href="tel:+79529568875">${receiver}<span>+7 (952) 956-88-75</span></a>${btn('lead',tideLabel,'small tide')}${btn('menu','<span>Меню</span><svg class="menuGlyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="M3 6H21"/><path d="M3 12H21"/><path d="M3 18H21"/></svg>','menu')}</div></header>`}
+const callLink=`<a class="phone" aria-label="Позвонить +7 (952) 956-88-75" href="tel:+79529568875">${receiver}<span>+7 (952) 956-88-75</span></a>`
+function header(){return `<header>${jump('top',seaBrand,'brand')}<nav>${choose(['about','place','finish','plans'],['plans','pricing','progress','contacts'],['place','about','gallery','plans']).map(k=>jump(k,groups[k])).join('')}</nav><div class="right">${callLink}${btn('lead',tideLabel,'small tide')}${btn('menu','<span>Меню</span><svg class="menuGlyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="M3 6H21"/><path d="M3 12H21"/><path d="M3 18H21"/></svg>','menu')}</div></header>`}
 function headline(){
  return `<h1 class="projectTitle"><span class="abbr">ЖК</span> <span class="wordmark">${v===3?'Дом <em>у моря</em>':'Дом у моря'}</span> <span class="city">Мариуполь</span></h1>`
 }

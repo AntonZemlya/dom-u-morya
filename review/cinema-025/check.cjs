@@ -29,3 +29,8 @@ for(const m of [0,1,2])for(const x of [0,400000,0]){
  if(!x)assert(!run('pricing()').match(/id="capital"[^>]+value="0"/))
 }
 console.log("22 apartments, offers, references, assets and calculator checks passed")
+assert.equal(run('rubles(2345678)'), '2\u00a0345\u00a0678')
+assert.equal(run('cashDigits(rubles(678901))'), '678901')
+assert.equal(run('method=0; auto=false; own=2345678; capital=678901; financial().loan'), run('selected.price_rub')-2345678-678901)
+assert.equal(run('pricing().includes(rubles(own)) && pricing().includes(rubles(capital))'),true)
+console.log('Grouped ruble inputs and loan amount passed')

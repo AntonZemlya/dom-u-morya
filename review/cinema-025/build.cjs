@@ -34,8 +34,8 @@ const html=`<!DOCTYPE html><html lang="ru"><head>
 <link rel="preload" as="image" href="assets/hero-tablet.webp" media="(540px < width <= 1000px)" fetchpriority="high">
 <link rel="preload" as="image" href="assets/hero-desktop.webp" media="(width > 1000px)" fetchpriority="high">
 ${Object.entries(tags).map(([k,v])=>`<meta ${k.startsWith('og:')?'property':'name'}="${k}" content="${v}">`).join('\n')}
-${['data','stories','deck','main'].map(n=>`<script defer src="${n}.js?v=25"></script>`).join('')}
-<style>${css}</style><link rel="stylesheet" href="choice.css?v=23"><script defer src="choice.js?v=25"></script></head><body data-theme="1"><main>${rendered.replace('<div class="heroTrack"></div>','<div class="heroTrack">'+picture+'</div>')}</main>
+${['data','stories','deck','main'].map(n=>`<script defer src="${n}.js?v=26"></script>`).join('')}
+<style>${css}</style><link rel="stylesheet" href="choice.css?v=23"><script defer src="choice.js?v=26"></script></head><body data-theme="1"><main>${rendered.replace('<div class="heroTrack"></div>','<div class="heroTrack">'+picture+'</div>')}</main>
 ${read('index.html').split('</main>')[1].split('</dialog>')[0].trim()}</dialog>
 <script type="application/ld+json">${JSON.stringify(schema).replaceAll('<','\\u003c')}</script></body></html>`
 fs.writeFileSync('index.html',html)

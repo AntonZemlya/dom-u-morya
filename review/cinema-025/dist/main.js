@@ -283,11 +283,11 @@ function pricing(){
  return `${tag('Способы покупки')}<h2>Три способа стать владельцем</h2><div class="ways">${methods.map(([t,b,d],i)=>`<button data-do="program" data-id="${i}" aria-pressed="${method===i}"><strong>${b}</strong><b>${t}</b><span>${d}</span></button>`).join('')}</div>
  <div class="funds"><div><div class="chosen">${photo(cleanPlan(f),'Выбранная планировка')}<div>${tag('Квартира № '+f.number+' · '+f.floor+' этаж · '+area(f))}<h3>${money(f.price_rub)}</h3>${btn('choose','Сменить планировку','line')}</div></div>
  ${x.full?'<h3>Оплата без ипотеки</h3><p>Проверьте цену, реквизиты счёта эскроу и срок перечисления средств в договоре.</p>':`<div class="setting">
- <label for="own">Собственные средства</label><div class="unit"><input id="own" type="number" step="1" min="0" inputmode="numeric" value="${x.cash}"><span>₽</span></div>
+ <label for="own">Собственные средства</label><div class="unit"><input id="own" type="text" class="rubles" autocomplete="off" inputmode="numeric" value="${rubles(x.cash)}"><span>₽</span></div>
  <input id="contribution" aria-label="Собственные средства" type="range" min="0" max="${x.cost-1}" step="1" style="--pct:${100*x.cash/(x.cost-1)}%" value="${x.cash}">
  <div class="cashline"><span id="cashsum">${money(x.cash+x.mat)} · ${Math.round(1000*(x.cash+x.mat)/x.cost)/10}%</span>${btn('autofill','Подобрать взнос','line')}</div>
  <label class="check"><input type="checkbox" id="enablecapital" ${capOpen?'checked':''}> Использовать материнский капитал</label>
- ${capOpen?'<label for="capital">Маткапитал в составе взноса</label><div class="unit"><input id="capital" min="0" type="number" inputmode="numeric" value="'+(capital||'')+'"><span>₽</span></div><small>Укажите доступный остаток. Использование средств согласуйте с банком и Социальным фондом.</small>':''}
+ ${capOpen?'<label for="capital">Маткапитал в составе взноса</label><div class="unit"><input id="capital" class="rubles" autocomplete="off" type="text" inputmode="numeric" value="'+rubles(capital||'')+'"><span>₽</span></div><small>Укажите доступный остаток. Использование средств согласуйте с банком и Социальным фондом.</small>':''}
  <div class="terms"><div><label for="rate">Ставка в год</label><div class="unit"><input id="rate" type="number" min="0" max="50" step=".01" inputmode="decimal" value="${rate}"><span>%</span></div>
  <div class="presets">${[2,6,10,15].map(t=>btn('rateChoice',t+'%',rate===t?'on':'',t)).join('')}</div></div>
  <div><label for="years">Срок кредита</label><div class="unit"><input id="years" type="number" min="1" max="30" inputmode="numeric" value="${years}"><span id="yearunit">${pluralYears(years)}</span></div>
@@ -300,7 +300,7 @@ function setMode(n){method=n;rate=methods[n][3];years=methods[n][4];custom=false
 function refreshMath(){
  if(!$('#rate').value||!$('#years').value||Number($('#rate').value)<0){$('.estimateBody').textContent='Заполните ставку и срок.';return}
  let x=financial()
- if(auto)$('#own').value=x.cash
+ if(auto)$('#own').value=rubles(x.cash)
  $('#contribution').value=x.cash
  for(const slider of [$('#contribution'),$('#term')])slider.style.setProperty('--pct',(slider.value-slider.min)*100/(slider.max-slider.min)+'%')
  $('#cashsum').textContent=money(x.cash+x.mat)+' · '+(Math.round(1000*(x.cash+x.mat)/x.cost)/10)+'%'
@@ -308,10 +308,44 @@ function refreshMath(){
  $$('.presets button').forEach(b=>b.classList.toggle('on',+b.dataset.id===rate))
  $('.estimateBody').innerHTML=receipt()
 }
+function cashDigits(value){return String(value).replace(/\D/g,'')}
+function rubles(value){return String(value).replace(/\B(?=(\d{3})+(?!\d))/g,'\u00a0')}
+function editRubles(el){
+ const raw=el.value, digits=cashDigits(raw)
+ const clean=digits.replace(/^0+(?=\d)/,'')
+ const before=cashDigits(raw.slice(0,el.selectionStart)).length
+ let left=Math.max(0,before-(digits.length-clean.length))
+ const formatted=rubles(clean)
+ if(formatted!==raw){
+  let pos=0
+  while(left && pos<formatted.length){if(formatted[pos++]!=='\u00a0')left--}
+  el.value=formatted
+  el.setSelectionRange(pos,pos)
+ }
+ return Number(clean)
+}
+document.addEventListener('beforeinput',e=>{
+ const el=e.target
+ if(!el.matches?.('input.rubles')||!e.cancelable)return
+ if(e.inputType==='insertText'&&e.data&&/\D/.test(e.data)){e.preventDefault();return}
+ const i=el.selectionStart
+ if(i!==el.selectionEnd)return
+ if(e.inputType==='deleteContentBackward'&&el.value[i-1]==='\u00a0')el.setSelectionRange(i-2,i)
+ if(e.inputType==='deleteContentForward'&&el.value[i]==='\u00a0')el.setSelectionRange(i,i+2)
+})
+document.addEventListener('paste',e=>{
+ const el=e.target
+ if(!el.matches?.('input.rubles')||!e.clipboardData)return
+ e.preventDefault()
+ const value=e.clipboardData.getData('text').replace(/\s/g,'').replace(/₽$/,'')
+ if(!/^\d+([.,]\d{1,2})?$/.test(value))return
+ el.setRangeText(value.split(/[.,]/)[0],el.selectionStart,el.selectionEnd,'end')
+ adjust(el)
+})
 function adjust(el){
- if(['capital','own'].includes(el.id)&&+el.value<0)el.value=0;let n=Math.max(0,+el.value||0)
+ let n=['capital','own'].includes(el.id)?editRubles(el):Math.max(0,+el.value||0)
  switch(el.id){
- case 'own':case 'contribution':auto=false;own=Math.round(n);if(el.id==='contribution')$('#own').value=own;break
+ case 'own':case 'contribution':auto=false;own=Math.round(n);if(el.id==='contribution')$('#own').value=rubles(own);break
  case 'capital':capital=Math.round(n);break
  case 'term':$('#years').value=el.value
  case 'rate':case 'years':
@@ -321,7 +355,7 @@ function adjust(el){
  rate=+$('#rate').value;years=+$('#years').value
  if(!$('#rate').value||!$('#years').value||Number($('#rate').value)<0){$('.estimateBody').textContent='Заполните ставку и срок.';return}
  custom=rate!==methods[method][3]||years>methods[method][4]
- if(auto&&custom){own=+$('#own').value;auto=false}
+ if(auto&&custom){own=Number(cashDigits($('#own').value));auto=false}
  break
  default:return
  }

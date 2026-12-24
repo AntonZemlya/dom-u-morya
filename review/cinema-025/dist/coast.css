@@ -176,11 +176,11 @@ body[data-theme="2"] #finish .finishhead h2{font-size:clamp(52px,6vw,124px)}
 body[data-theme="3"] #finish .finishhead{text-align:center}
 body[data-theme="3"] #finish .wash{background:linear-gradient(180deg,#0b241ca8,transparent 55%,#041e19ed 92%)}
 /* Native typing and keyboard incrementing remain available */
-.setting input[type=number]{appearance:textfield;-moz-appearance:textfield}
+.setting input:is([type=number],.rubles){appearance:textfield;-moz-appearance:textfield}
 .setting input::-webkit-outer-spin-button,.setting input::-webkit-inner-spin-button{-webkit-appearance:none;margin:0}
 .setting .unit{position:relative}
 .setting .unit span{position:absolute;right:18px;top:50%;transform:translateY(-50%);pointer-events:none;opacity:.8}
-.setting .unit input[type=number]{font-size:23px;border:1px solid var(--line);border-radius:9px;padding:16px 54px 16px 18px;font-variant-numeric:tabular-nums;margin:10px 0;width:100%;min-width:0}
+.setting .unit input:is([type=number],.rubles){font-size:23px;border:1px solid var(--line);border-radius:9px;padding:16px 54px 16px 18px;font-variant-numeric:tabular-nums;margin:10px 0;width:100%;min-width:0}
 .setting .unit input:focus{outline:1px solid;outline-offset:0}
 .setting input[type=range]{appearance:none;height:32px;margin:0;display:block;background:linear-gradient(to right,currentColor var(--pct),var(--line) var(--pct)) center /100% 2px no-repeat}
 .setting input[type=range]::-webkit-slider-thumb{appearance:none;width:18px;height:18px;background:var(--ink);border:4px solid var(--bg);outline:1px solid var(--ink);border-radius:50%}
@@ -288,7 +288,7 @@ body[data-theme="3"] #finish .wash{background:linear-gradient(180deg,#0b241ca8,t
  .terms{grid-template-columns:1fr;gap:27px}
  .statement{padding:28px 22px}
  .statement .receiptActions{gap:22px}
- .setting .unit input[type=number]{font-size:20px}
+ .setting .unit input:is([type=number],.rubles){font-size:20px}
  .setting .cashline{gap:6px}
  .picknotice{font-size:15px}
  .compare{grid-template-columns:1fr;gap:26px}

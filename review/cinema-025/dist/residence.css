@@ -62,7 +62,7 @@ dialog.request{width:min(1020px,94vw);max-width:94vw;max-height:94svh;color:#182
 .requestView:before{content:'';background:linear-gradient(#1b2b30a8,transparent 37%,transparent 55%,#0a1c24c2);z-index:-1}
 .requestView>div{position:absolute;inset:0;display:flex;flex-direction:column;justify-content:space-between;padding:clamp(26px,3vw,54px)}
 .requestView .requestLogo{width:min(92%,208px);height:auto;filter:brightness(0) invert(1)}
-.requestView span{font-size:16px;line-height:1.55}
+.requestView>div>span{font-size:16px;line-height:1.55}
 .requestBody{min-width:0;padding:clamp(46px,4vw,75px) clamp(36px,4.3vw,84px);align-self:center}
 .requestBody .tag{font-weight:700;font-size:11px;color:#51655c;margin-bottom:24px;padding-right:25px}
 .requestBody h3{font-size:clamp(40px,4vw,62px);line-height:1.04;letter-spacing:-.061em}
@@ -108,7 +108,7 @@ dialog.request{width:min(1020px,94vw);max-width:94vw;max-height:94svh;color:#182
  .requestBody{padding:42px 38px}
  .requestBody .tag{font-size:10px}
  .requestView>div{padding:22px}
- .requestView span{font-size:14px}
+ .requestView>div>span{font-size:14px}
  .navmore{gap:12px 17px;font-size:14px}
 }
 @media(max-width:710px){
@@ -127,7 +127,7 @@ dialog.request{width:min(1020px,94vw);max-width:94vw;max-height:94svh;color:#182
  .request article{display:block}
  body[data-theme] .requestView{min-height:0;margin:0;border-radius:0;height:clamp(86px,16svh,148px)}
  body[data-theme] .requestView>div{padding:0 24px;align-items:flex-start;justify-content:center}
- .requestView>div span{display:none}
+ .requestView>div>span{display:none}
  .requestView>img{object-position:center 45%}
  .requestView:before{background:linear-gradient(90deg,#0b161a9e,transparent)}
  .requestView .requestLogo{width:156px}

@@ -379,3 +379,29 @@ body[data-theme="1"] #about .numbers{margin:clamp(26px,2.4vw,40px) 0 0;max-width
 @media(max-width:375px){.capitalSwitch svg{display:none}}
 @media(prefers-reduced-motion:reduce){.capitalSwitch i,.capitalSwitch i:before{transition:none}}
 @media(forced-colors:active){#pricing .capitalSwitch input{position:static;width:24px;height:24px;opacity:1}.capitalSwitch i{display:none}}
+
+/* Menu and enquiry share the masthead wordmark. */
+body[data-theme] :is(.navphoto,.requestView,.navtitle) .brand{display:inline-flex;align-items:center;gap:.45em;width:max-content;max-width:100%;flex:none;font-size:clamp(17px,2.1vw,23px);color:#fffaf0;white-space:nowrap;filter:drop-shadow(0 2px 6px #05192352)}
+.navdlg .navtitle .brand{display:none!important}
+.navdlg .navtitle .navCity{font-size:14px;letter-spacing:.015em;color:#f1d4a3;opacity:1}
+.navdlg .navmain a{font-weight:500;letter-spacing:-.018em;line-height:1.16;font-size:clamp(32px,min(4.65vw,5.1svh),56px);transition:color .25s}
+.navdlg .navmore :is(a,button),.navdlg .navfoot a,header nav a{letter-spacing:0}
+.navdlg .navmain a:hover,.navdlg .navmore :is(a,button):hover{opacity:1;color:#f5d399}
+body header button.menu{opacity:1;gap:10px;letter-spacing:0;border-color:#fff6;background:#10292e38;transition:background-color .28s,border-color .28s}
+.menuGlyph{width:23px;height:23px;flex:none}
+.menuGlyph path{transform-origin:12px 12px;transition:transform .35s ease,stroke .3s}
+.menuGlyph path:nth-child(2){transform:translateX(3px) scaleX(.67);stroke:#f6d69d}
+@media(hover:hover){
+ body header button.menu:hover{opacity:1;background:#21454b;border-color:#edcd94}
+ .menu:hover .menuGlyph path:nth-child(2){transform:none}
+ .menu:hover .menuGlyph path:first-child{transform:translateX(-3px) scaleX(.67)}
+ .menu:hover .menuGlyph path:last-child{transform:translateX(3px) scaleX(.67)}
+}
+@media(max-width:740px){
+ .navdlg .navtitle .brand{display:inline-flex!important;font-size:17px!important}
+ .navdlg .navtitle .navCity{display:none}
+ .navdlg .navmain a{font-size:clamp(29px,8.3vw,42px)}
+ .navdlg .navmain{gap:clamp(8px,1.3svh,14px)}
+ .menuGlyph{width:21px;height:21px}
+}
+.navdlg .navtitle .seaName{display:grid;opacity:1}.navdlg .navtitle .seaTitle{display:block;opacity:1}

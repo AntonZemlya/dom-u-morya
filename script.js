@@ -962,7 +962,7 @@ function presentContact(type,number){
  const details=type==='flatlead'||type==='offer'?`<div class="requestInfo">Квартира № ${apartment.number} · ${area(apartment)} · ${money(apartment.price_rub)}${type==='offer'?'<br>'+quote():''}</div>`:''
  const src=type==='rentalLead'?rooms[0][0]:sunset
  show(`<div class="requestView">${photo(src,'')}<div><div class="brand">${seaBrand}</div><span>Мариуполь<br>пр. Адмирала Лунина, 25</span></div></div>
- <div class="requestBody">${tag('Агентство недвижимости «Яра»')}<h3 id="contactTitle">${heading}</h3>
+ <div class="requestBody"><h3 id="contactTitle">${heading}</h3>
  <p class="requestText">${copy[type]}</p>${details}
  <form id="requestForm" novalidate>
  <label for="contactName">Ваше имя</label>

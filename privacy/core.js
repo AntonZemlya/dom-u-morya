@@ -92,7 +92,52 @@ export function safeReferrer(raw,origin){
   return u.origin===origin?new URL(u.pathname+u.search,origin).href:u.origin+'/';
  }catch{return null;}
 }
-export function safePage(location,origin,context){
+
+// METRIKA-025. Never pass the original query or referrer to the counter.
+function cleanSource(raw, origin) {
+  if (!raw) return '';
+  try {
+    const u = new URL(raw);
+    if (/^https?:$/.test(u.protocol) && !u.username && !u.password && !u.port &&
+        /^(?:[a-z0-9-]{1,63}\.)+[a-z]{2,24}$/.test(u.hostname) && !u.hostname.includes('xn--')) {
+      return u.origin + '/';
+    }
+  } catch { /* No reliable source. */ }
+  // An empty override may make the vendor read document.referrer again.
+  return origin + '/';
+}
+
+function cleanLanding(input, validate) {
+  const clean = new URL(input.origin + input.pathname);
+  const seen = new Set();
+  for (const pair of input.search.slice(1).split('&')) {
+    const name = pair.split('=', 1)[0];
+    if (!/^(?:yclid|ymclid|ysclid|gclid|yqrid|yzclid|utm_(?:source|medium|campaign|content|term))$/.test(name)) continue;
+    if (seen.has(name)) {
+      clean.searchParams.delete(name);
+      continue;
+    }
+    seen.add(name);
+    if (pair.length > 1024 || /[\r\n\t?#]/.test(pair)) continue;
+    const candidate = new URL(clean.origin + clean.pathname + '?' + pair);
+    const record = validate(candidate);
+    if (!record?.url) continue;
+    const value = new URL(record.url).searchParams.get(name);
+    if (value !== null) clean.searchParams.set(name, value);
+  }
+  return clean;
+}
+export function safePage(location, origin, context) {
+  if (!context) return validatePage(location, origin, context);
+  const route = {pathname: location.pathname, hash: location.hash, href: location.href, search: ''};
+  const validate = page => validatePage(page, origin, {...context, referrer: ''});
+  const result = validate(route);
+  if (!result) return null;
+  const clean = cleanLanding({origin, pathname: route.pathname, search: location.search || ''}, validate);
+  return {...result, url: clean.href, referer: cleanSource(context.referrer, origin)};
+}
+
+function validatePage(location,origin,context){
  // During the three-file release an older privacy.js may import the new core.
  // Keep its original query/hash block until the referrer-aware caller is installed.
  if(!context&&(location.search||location.hash))return null;

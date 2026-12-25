@@ -114,6 +114,9 @@ function render(string $html, array $active): string {
     $snapshot = $active['snapshot'];
     $trusted = $active['status'] !== 'unconfirmed';
     $markup = $trusted ? $snapshot['catalog_html'] : $snapshot['unconfirmed_html'];
+    // RPM snapshots may still contain the original standalone heading.
+    $markup = preg_replace('~<h2 id="plans-heading" class="plans-style-5">[^<]*</h2>~',
+        '<div class="tag" id="plans-date"></div><div class="heading"><h2 id="plans-heading">Квартиры и цены</h2><span id="plans-summary"></span></div>', $markup);
     $markup = describePlans($markup, $snapshot['browser']);
     if (!str_contains($markup, 'id="catalog-checked-at"')) {
         // Snapshots generated before the date field used the same furniture footnote.

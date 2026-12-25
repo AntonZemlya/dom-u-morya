@@ -9,7 +9,7 @@ export function catalogMarkup(apartments, groups, rpmSnapshot=false) {
  const date = apartments.map(lot=>lot.snapshot_date).sort().at(-1);
  const list = M.plans(apartments);
  const categories = M.categories(list);
- return `<h2 id="plans-heading" class="plans-style-5">Квартира под ваш ритм</h2>
+ return `<div class="tag" id="plans-date"></div><div class="heading"><h2 id="plans-heading">Квартиры и цены</h2><span id="plans-summary"></span></div>
 <p class="plans-style-6">От первого собственного пространства до большой квартиры для семьи. Найдите площадь, этаж и вид, которые подходят именно вам.</p>
 <p class="content-note">${list.length} квартир · ${groups} планировок${list.every(p=>p.finishing==='Чистовая отделка')?' · чистовая отделка':''}</p>
 <div class="plans-style-7 enhanced-only"><div id="plan-tabs" class="plans-style-8"></div><div class="catalog-toolbar"><div id="catalog-filter-actions"><button type="button" id="toggle-filters" class="view-chip" aria-expanded="false" aria-controls="catalog-controls">Фильтры <span id="filter-count" hidden></span><span id="filter-disclosure-status">Скрыты</span></button><button type="button" id="reset-filters-compact" class="view-chip" hidden>Сбросить фильтры</button></div></div></div>

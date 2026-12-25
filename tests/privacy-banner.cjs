@@ -84,7 +84,7 @@ const overlaps=(a,b)=>a.x<b.x+b.width&&a.x+a.width>b.x&&a.y<b.y+b.height&&a.y+a.
    assert.equal(await p.locator('[data-privacy-save]').getAttribute('aria-pressed'),'false');assert.equal(await p.locator('#cookie-banner').isVisible(),false);
    const panel=p.locator('#privacy-settings');
    assert.deepEqual(await panel.locator('.privacy-actions button').allTextContents(),['Разрешить','Отклонить']);
-   assert.equal(await panel.locator('h2').innerText(),'Настройки аналитики');
+   assert.equal(await panel.locator('#privacy-title').innerText(),'Настройки аналитики');
    assert.equal(await panel.locator(':scope > svg').count(),1);
    assert.ok(await panel.evaluate(el=>{
     const r=el.getBoundingClientRect();

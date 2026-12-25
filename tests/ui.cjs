@@ -1,81 +1,122 @@
-const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
-const os = require('node:os');
-const {PDFDocument} = require('pdf-lib');
-const {root,server,browser,stable,maskMap} = require('./helpers.cjs');
-const args = process.argv.slice(2);
-assert.ok(args.length === 0 || (args.length === 2 && args[0] === '--root'), 'Usage: node tests/ui.cjs [--root dist]');
-const siteRoot = args.length ? path.resolve(root, args[1]) : root;
-const results=[];
-const money = s => Number(s.replace(/\D/g,''));
-const annuity=(p,d,t,r)=>p*(1-d/100)*(r/1200)/(1-(1+r/1200)**(-t*12));
-const secondOneBedPrice=require('../data/apartments.json').filter(a=>a.bedrooms===1).sort((a,b)=>a.price_rub-b.price_rub)[1].price_rub;
-(async()=>{
- const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'dom-u-morya-ui-'));
- const site=await server(siteRoot);let b;
- try {
-  b=await browser();
-  console.log('Testing '+siteRoot);
-  for(const width of [1440,768,390,320]){
-   const context=await b.newContext({viewport:{width,height:width<=390?844:1000},acceptDownloads:true});const page=await context.newPage();
-   const errors=[],requests=[];page.on('response',r=>{if(r.url().startsWith(site.url) && r.status()>=400)errors.push(r.status()+' '+r.url())});page.on('requestfailed',r=>{if(r.url().startsWith(site.url))errors.push(r.failure().errorText+' '+r.url())});page.on('pageerror',e=>errors.push(e.message));page.on('console',m=>{if(m.type()==='error')errors.push(m.text())});page.on('request',r=>{if(r.method()!=='GET')requests.push({method:r.method(),url:r.url()})});
-   await maskMap(page);await page.goto(site.url,{waitUntil:'domcontentloaded'});await stable(page);
-   assert.equal(await page.locator('h1').count(),1);assert.ok(await page.title());assert.equal(await page.locator('meta[name=description]').count(),1);
-   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
-   assert.deepEqual(await page.evaluate(()=>[...document.querySelectorAll('a[href^="#"]')].filter(a=>!document.getElementById(a.hash.slice(1))).map(a=>a.hash)),[]);
-   const images=await page.evaluate(async()=>{
-    const urls=new Set([...document.images].filter(i=>i.getAttribute('src')).map(i=>i.src));
-    document.querySelectorAll('*').forEach(el=>{const bg=getComputedStyle(el).backgroundImage;if(bg.includes('data:'))return;for(const m of bg.matchAll(/url\(["']?([^"')]+)["']?\)/g))if(!m[1].startsWith('data:'))urls.add(new URL(m[1],location.href).href)});
-    return Promise.all([...urls].map(url=>new Promise(resolve=>{const i=new Image();i.onload=()=>resolve({url,ok:true});i.onerror=()=>resolve({url,ok:false});i.src=url})));
-   });assert.ok(images.every(i=>i.ok),JSON.stringify(images));
-   // New analytics choice persists independently; historical banner storage is ignored.
-   assert.equal(await page.locator('#cookie-banner').isVisible(),true);await page.locator('#cookie-accept').click();await page.reload({waitUntil:'domcontentloaded'});await stable(page);assert.equal(await page.locator('#cookie-banner').isVisible(),false);
-   await page.evaluate(()=>localStorage.removeItem('domUMorya_analyticsConsent_v1'));await page.reload({waitUntil:'domcontentloaded'});await stable(page);await page.locator('#cookie-decline').click();await page.reload({waitUntil:'domcontentloaded'});await stable(page);assert.equal(await page.locator('#cookie-banner').isVisible(),false);assert.equal(await page.evaluate(()=>JSON.parse(localStorage.getItem('domUMorya_analyticsConsent_v1')).choice),'denied');
-   if(width<=1140){await page.locator('#nav-toggle').click();assert.equal(await page.locator('#nav-toggle').getAttribute('aria-expanded'),'true');await page.keyboard.press('Escape');assert.equal(await page.locator('#nav-toggle').getAttribute('aria-expanded'),'false');await page.locator('#nav-toggle').click();await page.locator('#mobile-menu a[href="#about"]').click();assert.equal(await page.locator('#nav-toggle').getAttribute('aria-expanded'),'false');}
-   const heights=[];for(const tab of ['arch','yard','service']){await page.locator('[data-about-tab="'+tab+'"]').click();heights.push(await page.locator('#about').evaluate(el=>el.getBoundingClientRect().height));}assert.ok(Math.max(...heights)-Math.min(...heights)<1,JSON.stringify(heights));
-   await page.locator('[data-about-tab="service"]').focus();await page.keyboard.press('ArrowLeft');assert.equal(await page.locator('[data-about-tab="yard"]').getAttribute('aria-selected'),'true');await page.keyboard.press('Home');assert.equal(await page.locator('[data-about-tab="arch"]').getAttribute('aria-selected'),'true');
-   for(const [category,count] of [['studio',4],['1k',6],['2k',6],['3k',2]]){await page.locator('[data-tab="'+category+'"]').click();assert.equal(await page.locator('#plans-grid .card').count(),count);}
-   assert.equal(await page.locator('#plan-views,#category-grid').count(),0);await page.locator('[data-tab="1k"]').click();assert.equal(await page.locator('#plans-grid .card').count(),6);
-   const thumb=page.locator('#plans-grid .plan-thumb').first();await thumb.click();await page.locator('#lightbox-asset').evaluate(i=>i.decode());assert.equal(await page.locator('#lightbox').isVisible(),true);await page.keyboard.press('ArrowRight');await page.waitForFunction(()=>!lb.settling);await page.locator('#lightbox-asset').evaluate(i=>i.decode());assert.match(await page.locator('#lightbox-position').textContent(),/2 из 3/);await page.keyboard.press('Tab');assert.ok(await page.evaluate(()=>document.getElementById('lightbox').contains(document.activeElement)));await page.keyboard.press('Escape');assert.equal(await page.locator('#lightbox').isVisible(),false);assert.equal(await thumb.evaluate(el=>el===document.activeElement),true);
-   await page.locator('#gallery-grid .gallery-item').first().click();await page.locator('#lightbox-asset').evaluate(i=>i.decode());await page.keyboard.press('ArrowLeft');await page.waitForFunction(()=>!lb.settling);assert.match(await page.locator('#lightbox-position').textContent(),/8 из 8/);await page.locator('#lightbox-asset').evaluate(i=>i.decode());
-   await page.locator('#lightbox-next').click();
-   await page.waitForFunction(()=>!lb.settling);
-   assert.match(await page.locator('#lightbox-position').textContent(),/1 из 8/);await page.locator('#lightbox-asset').evaluate(i=>i.decode());
-   await page.locator('#lightbox-close').click();
-   await page.locator('#plans-grid [data-action="calc-here"]').nth(1).click();assert.match(await page.locator('#calc-plan-title').textContent(),/1 спальня/);assert.equal(money(await page.locator('#price-label').textContent()),secondOneBedPrice);
-   const setRange=async(id,value)=>page.locator('#'+id+'-range').evaluate((el,value)=>{el.value=String(value);el.dispatchEvent(new Event('input',{bubbles:true}));},value);
-   await setRange('down',20);await setRange('term',20);await setRange('rate',6);
-   assert.equal(money(await page.locator('#payment-label').textContent()),Math.round(annuity(secondOneBedPrice,20,20,6)));
-   assert.equal(money(await page.locator('#income-label').textContent()),Math.round(annuity(secondOneBedPrice,20,20,6)/.4));
-   assert.equal(money(await page.locator('#loan-label').textContent()),Math.round(secondOneBedPrice*.8));
-   await page.locator('#send-to-form').click();assert.match(await page.locator('#form-title').textContent(),/Обсудим ваш расчёт/);assert.match(await page.locator('#snapshot-slot').textContent(),/Платёж/);
-   assert.equal(await page.locator('#submit-btn').isEnabled(),false);await page.locator('#name-input').fill('Тестовая заявка');await page.locator('#phone-input').fill('70000000000');assert.equal(await page.locator('#phone-input').inputValue(),'+7 (000) 000-00-00');await page.locator('#consent-input').check();
-   await page.locator('.more-field-btn[data-field="email"]').click();await page.locator('#email-input').fill('bad');await page.locator('#name-input').focus();assert.equal(await page.locator('#email-error').isVisible(),true);assert.equal(await page.locator('#submit-btn').isEnabled(),false);await page.locator('#email-input').fill('test@example.invalid');
-   for(const f of ['channel','time']){await page.locator('.more-field-btn[data-field="'+f+'"]').click();}await page.locator('[data-chip-value="Telegram"]').click();await page.locator('[data-chip-value="12-15"]').click();
-   assert.equal(await page.locator('#submit-btn').isEnabled(),false);assert.match(await page.locator('#form-availability').textContent(),/Данные не отправлены/);assert.equal(await page.locator('text=Заявка принята').count(),0);assert.deepEqual(requests,[]);
-   await page.locator('#snapshot-remove-btn').click();assert.equal(await page.locator('#snapshot-slot').isVisible(),false);
-   // Exercise input bounds and detach a selected plan on a custom price change.
-   await setRange('price',20000000);await setRange('down',70);await setRange('term',3);await setRange('rate',20);assert.equal(money(await page.locator('#payment-label').textContent()),Math.round(annuity(20000000,70,3,20)));assert.match(await page.locator('#calc-plan-title').textContent(),/не выбрана/);
-   await page.locator('#map-unlock').click();assert.equal(await page.locator('#location-map').getAttribute('tabindex'),'0');await page.locator('#phone-input').focus();assert.equal(await page.locator('#map-unlock').isVisible(),true);
-   if(width===1440){
-    const downloadPromise=page.waitForEvent('download');await page.locator('#download-calc').click();const download=await downloadPromise;const target=path.join(temp,'mortgage-example.pdf');await download.saveAs(target);const bytes=fs.readFileSync(target);assert.equal(bytes.subarray(0,4).toString(),'%PDF');const pdf=await PDFDocument.load(bytes);assert.equal(pdf.getPageCount(),1);assert.ok(bytes.length>20000);assert.equal(await page.locator('#pdf-status').isVisible(),false);
+const {browser,server}=require('./helpers.cjs')
+const assert=require('node:assert/strict')
+const fs=require('node:fs')
+const output='.test-output/cinema'
+fs.mkdirSync(output,{recursive:true})
+;(async()=>{
+ const b=await browser(),s=await server(process.argv.includes('--root')?require('node:path').resolve(process.argv[process.argv.indexOf('--root')+1]):process.cwd())
+ try{
+ const p=await b.newPage({reducedMotion:'reduce',hasTouch:true})
+ p.setDefaultTimeout(4500)
+ const errors=[],posts=[]
+ let omit=[]
+ p.on('pageerror',e=>errors.push(e.message))
+ await p.addInitScript(()=>{
+   let cb
+   window.smartCaptcha={render(node,opts){cb=opts.callback;return 1},subscribe(){},execute(){cb('synthetic')},destroy(){}}
+ })
+ await p.route('**/*',async r=>{
+   const req=r.request(),url=new URL(req.url())
+   if(url.origin!==s.url)return r.abort()
+   if(url.pathname==='/api/form-status.php')return r.fulfill({json:{enabled:true,consentVersion:'2026-12-16',captchaRequired:true,siteKey:'fixture'}})
+   if(url.pathname==='/api/lead.php'){
+     posts.push([req.headers()['idempotency-key'],req.postDataJSON()])
+     return r.fulfill(posts.length===1?{status:503,json:{ok:false}}:{status:202,json:{ok:true,id:'20261224-0123456789abcdef'}})
    }
-   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
-   assert.deepEqual(errors,[]);results.push({width,status:'passed',aboutHeights:heights,localImages:images.length,consoleErrors:errors,nonGetRequests:requests.length});await context.close();console.log('PASS '+width+'px: layout, images, anchors, cookies, tabs, plans, lightbox, calculator, form, map'+(width===1440?', PDF':''));
-  }
-  const motionPage=await b.newPage({viewport:{width:1440,height:1000}});await maskMap(motionPage);await motionPage.goto(site.url,{waitUntil:'domcontentloaded'});
-  await motionPage.waitForSelector('html.reveal-ready');
-  await motionPage.waitForFunction(()=>getComputedStyle(document.getElementById('about')).opacity==='0');
-  assert.equal(await motionPage.locator('#about').evaluate(el=>getComputedStyle(el).opacity),'0');
-  assert.equal(await motionPage.locator('.loc-zoom').first().evaluate(el=>getComputedStyle(el).animationName),'locZoom');
-  await motionPage.locator('#cookie-decline').click();await motionPage.locator('#about').scrollIntoViewIfNeeded();
-  await motionPage.waitForFunction(()=>getComputedStyle(document.getElementById('about')).opacity==='1');
-  assert.equal(await motionPage.locator('#scroll-top-btn').isVisible(),true);
-  await motionPage.emulateMedia({reducedMotion:'reduce'});assert.equal(await motionPage.locator('.loc-zoom').first().evaluate(el=>getComputedStyle(el).animationName),'none');
-  await motionPage.locator('.skip-link').focus();assert.equal(await motionPage.locator('.skip-link').evaluate(el=>getComputedStyle(el).clipPath),'none');await motionPage.close();
-  console.log('PASS reveal animations, reduced motion and skip-link focus');
-  const offline=await b.newContext({javaScriptEnabled:false,viewport:{width:390,height:844}});const p=await offline.newPage();await p.goto(site.url);assert.equal(await p.locator('h1').count(),1);assert.equal(await p.locator('#request-form').count(),1);assert.equal(await p.locator('#plans-grid .card').count(),28);assert.equal(await p.locator('#gallery-grid .gallery-item').count(),8);assert.match(await p.locator('#form-title').textContent(),/Как с вами связаться/);assert.equal(await p.locator('#about').isVisible(),true);await offline.close();
-  console.log('PASS '+results.length+' viewports, no-JavaScript content; temporary PDF removed after verification');
- }finally{if(b)await b.close();await site.close();fs.rmSync(temp,{recursive:true,force:true});}
-})().catch(e=>{console.error(e);process.exitCode=1});
+   if(url.pathname==='/'&&omit.length){
+     const html=fs.readFileSync('dist/index.html','utf8').replace(/(<script id="site-data"[^>]+>)(.*?)<\/script>/,(_,start,json)=>{
+       const d=JSON.parse(json);d.apartments=d.apartments.filter(f=>!omit.includes(f.number)&&omit[0]!=='all')
+       return start+JSON.stringify(d)+'</script>'
+     })
+     return r.fulfill({contentType:'text/html',body:html})
+   }
+   return r.continue()
+ })
+ const click=q=>p.locator(q).first().click(),shot=name=>p.screenshot({path:output+'/'+name+'.png'})
+ await p.goto(s.url)
+ await click('#cookie-decline')
+ for(const [width,height] of [[320,640],[360,800],[390,844],[430,932],[740,1000],[768,1024],[820,1180],[900,1440],[980,1080],[1024,1366],[1280,720],[1440,900],[1600,1200],[1920,1080],[2560,1440],[3440,1440],[3840,2160],[5120,1440],[844,390],[390,1100]]){
+   await p.setViewportSize({width,height})
+   await p.evaluate(()=>document.fonts.ready)
+   assert.equal(await p.evaluate(()=>document.documentElement.scrollWidth),width)
+   assert.equal(await p.evaluate(()=>getComputedStyle(document.body).margin),'0px')
+   if([390,1440].includes(width)&&height!==1100)await shot('cover-'+width)
+ }
+ console.log('PASS 20 viewports')
+ await p.setViewportSize({width:390,height:844})
+ for(const id of ['about','gallery','finish','place','plans','pricing','progress','contacts']){
+   await p.goto(s.url+'/?section='+id+'#'+id)
+   await p.evaluate(()=>document.fonts.ready)
+   await p.waitForTimeout(150)
+   const top=await p.locator('#'+id).evaluate(e=>e.getBoundingClientRect().top)
+   assert.ok(top>=-10&&top<160,id+' '+top)
+   await shot(id)
+ }
+ const swipe=async selector=>{
+   const el=p.locator(selector).first()
+   await el.evaluate(e=>e.scrollIntoView({block:'center'}))
+   const {x,y,width,height}=await el.boundingBox()
+   await p.mouse.move(x+width*.8,y+height*.45);await p.mouse.down()
+   await p.mouse.move(x+width*.2,y+height*.45,{steps:12});await p.mouse.up()
+ }
+ await swipe('#gallery .viewer')
+ await p.locator('[data-do=angle][data-id="1"][aria-pressed=true]').waitFor()
+ await click('[data-do=gallery]');await swipe('.light .viewer')
+ await p.locator('.light .controls span').filter({hasText:'03 /'}).waitFor()
+ await p.keyboard.press('Escape')
+ await click('[data-do=selectroom][data-id="1"]')
+ await p.locator('[data-do=selectroom][data-id="1"][aria-pressed=true]').waitFor()
+ await click('.menu');await shot('menu');await p.keyboard.press('Escape')
+ await click('[data-do=compare]');await shot('compare');await p.keyboard.press('Escape')
+ await click('[data-do=fav]');await click('[data-do=saved]');assert.equal(await p.locator('.lotbutton').count(),1)
+ await click('.lotbutton');await shot('flat');await click('dialog [data-do=mortgage]')
+ await click('.capitalSwitch')
+ await p.fill('#capital','450000')
+ assert.equal(await p.inputValue('#capital'),'450 000')
+ await p.fill('#own','1600000')
+ assert.equal(await p.inputValue('#own'),'1 600 000')
+ await p.locator('#own').evaluate(el=>el.setSelectionRange(2,2))
+ await p.keyboard.press('Backspace')
+ assert.equal(await p.inputValue('#own'),'600 000')
+ await p.locator('#own').evaluate(el=>{
+   el.select()
+   const clipboardData=new DataTransfer()
+   clipboardData.setData('text/plain','1 600 000 ₽')
+   el.dispatchEvent(new ClipboardEvent('paste',{clipboardData,bubbles:true,cancelable:true}))
+ })
+ assert.equal(await p.inputValue('#own'),'1 600 000')
+ assert.equal(await p.locator('#own').evaluate(el=>el.selectionStart),9)
+ await p.focus('#enablecapital');await p.keyboard.press('Space');assert.equal(await p.inputValue('#capital'),'')
+ await click('[data-do=autofill]')
+ await p.focus('#contribution');await p.keyboard.press('ArrowRight')
+ await p.fill('#rate','5')
+ const payment=Number((await p.textContent('#monthly')).replace(/\D/g,''))
+ const cost=Number((await p.textContent('.chosen h3')).replace(/\D/g,''))
+ const own=Number((await p.inputValue('#own')).replace(/\D/g,''))
+ assert.equal(payment,Math.round((cost-own)*(.05/12)/(1-(1+.05/12)**-360)))
+ await click('[data-do=offer]')
+ await p.fill('#contactName','Тест');await p.fill('#contactPhone','70000000000');await p.check('#contactOK')
+ await shot('form')
+ await click('.checkRequest');await click('.checkRequest')
+ await p.getByText('Заявка принята').waitFor()
+ assert.equal(posts.length,2);assert.deepEqual(posts[0],posts[1])
+ const payload=posts[1][1]
+ assert.equal(payload.captchaToken,'synthetic');assert.equal(payload.calculation.rate,5);assert.equal(payload.calculation.capital,0)
+ assert.equal(payload.lotPrice,payload.calculation.price)
+ console.log('PASS anchors, menu, pair, favorites, calculator, captcha and retry')
+ for(const [button,kind] of [['lead','general'],['remoteLead','remote'],['rentalLead','rental'],['askFlat','plan']]){
+   await p.keyboard.press('Escape')
+   await click('[data-do='+button+']')
+   await p.fill('#contactName','Тест');await p.fill('#contactPhone','70000000000');await p.check('#contactOK')
+   await click('.checkRequest');await p.getByText('Заявка принята').waitFor()
+   assert.equal(posts.at(-1)[1].requestKind,kind)
+ }
+ for(omit of [[87],[210],['all']]){
+   await p.goto(s.url+'/?omit='+omit+'#plans')
+   assert.equal(await p.isVisible('[data-do=compare]'),false)
+   assert.equal(await p.locator('.lotbutton').count(),omit[0]==='all'?0:6)
+ }
+ assert.deepEqual(errors,[])
+ console.log('PASS missing pair and empty catalog')
+ } finally{await b.close();await s.close()}
+})().catch(e=>{console.error(e);process.exitCode=1})

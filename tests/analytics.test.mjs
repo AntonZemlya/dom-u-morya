@@ -135,15 +135,17 @@ test('receipt adapter checks operation/expiry and immutable server document matc
  assert.equal(visible,text);
  const digest=createHash('sha256').update(text).digest('hex');assert.equal(digest.length,64);
  for(const name of ['index.html','privacy.html','consent-personal-data.html','consent-analytics.html']){const html=fs.readFileSync(name,'utf8');assert.ok(html.includes('data-privacy-settings'));assert.ok(html.includes('privacy/privacy.js'));assert.ok(!html.includes('mc.yandex.ru'));
-  const footer=html.match(/<footer[\s\S]*?<\/footer>/)[0];
-  assert.equal(footer,fs.readFileSync('templates/footer.html','utf8').trimEnd(),name+': shared footer');
-  assert.equal((footer.match(/href="privacy\.html"/g)||[]).length,1);
+  const pinned=name==='consent-personal-data.html';
+  if(pinned)assert.equal(createHash('sha256').update(html).digest('hex'),'acf8e9db2e1b7a0720cac98e141406b983231cbb2233fcf5ffed7e898917bdec');
+  const footer=(pinned?fs.readFileSync('privacy/privacy.js','utf8'):html).match(/<footer[\s\S]*?<\/footer>/)[0];
+  if(name!=="index.html")assert.equal(footer,fs.readFileSync('templates/footer.html','utf8').trimEnd(),name+': shared footer');
+  assert.equal((footer.match(/href="privacy\.html"/g)||[]).length,name==="index.html"?1:0);
   assert.equal((footer.match(/data-privacy-settings/g)||[]).length,1);
   assert.doesNotMatch(footer,/href="consent-|Информация о проекте|footer-disclosure|не является застройщиком/);
-  for(const copy of ['Агентство недвижимости «Яра»','Застройщик ЖК — ГК «Садовое кольцо».','Информация не является публичной офертой']){
+  for(const copy of ['© 2026 ЖК «Дом у моря»','Информация не является публичной офертой']){
    assert.ok(footer.includes(copy),name+': '+copy);
   }
-  assert.doesNotMatch(footer,/ИП Саврасова|ИНН 366210396814|ОГРНИП 318366800035941/,name+': business details remain in legal documents, not in the footer');
+  assert.doesNotMatch(footer,/Агентство недвижимости|Застройщик ЖК|ИП Саврасова|ИНН 366210396814|ОГРНИП 318366800035941/,name+': business details remain in legal documents, not in the footer');
  }
  for(const copy of ['Саврасова Елена Анатольевна','<dt>ИНН</dt><dd>366210396814</dd>','<dt>ОГРНИП</dt><dd>318366800035941</dd>']){
   assert.ok(fs.readFileSync('privacy.html','utf8').includes(copy),'privacy.html keeps the operator identity: '+copy);

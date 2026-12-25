@@ -4,9 +4,9 @@
  position:fixed;
  z-index:65;
  inset-inline:16px;
- bottom:var(--privacy-banner-inset);
+ bottom:max(var(--privacy-banner-inset),var(--settings-clearance,0px));
  max-width:810px;
- max-height:calc(100dvh - var(--privacy-banner-inset) - 12px);
+ max-height:calc(100dvh - max(var(--privacy-banner-inset),var(--settings-clearance,0px)) - 12px);
  margin:auto;
  padding:16px 20px;
  display:grid;
@@ -36,16 +36,6 @@
 .privacy-card a{display:inline-block;max-width:100%;color:#19383a;text-decoration:underline;text-underline-offset:3px}
 /* Keep the floating back-to-top button above the fixed banner. */
 .scroll-top-btn:not(.no-cookie-banner){bottom:calc(var(--privacy-banner-offset,0px) + 12px)}
-dialog.privacy-settings{
- inset-block-start:auto;
- width:calc(100% - 32px);
- padding-right:52px;
-}
-.privacy-settings:not([open]){display:none}
-.privacy-settings::backdrop{background:#0b292926}
-.privacy-settings [data-privacy-status]{font-size:12px;color:#516261}
-.privacy-settings [data-privacy-status]:empty{display:none}
-.privacy-settings .privacy-close{position:absolute;right:4px;top:4px;width:44px;height:44px;font:24px/1 sans-serif;color:inherit;border:none;border-radius:50%;background:transparent;cursor:pointer}
 .privacy-card :is(button,p,a){overflow-wrap:anywhere}.privacy-card :focus-visible,[data-privacy-settings]:focus-visible{outline:2px solid #9b7134;outline-offset:4px}
 .privacy-card :focus-visible{outline-offset:2px}
 .privacy-card .privacy-action{min-width:116px}
@@ -56,15 +46,71 @@ dialog.privacy-settings{
  .privacy-card p{font-size:13px}
 }
 @media(max-width:700px){
- dialog.privacy-settings{padding-right:16px}
- .privacy-settings .privacy-banner-copy{padding-right:32px}
  .privacy-card{--privacy-banner-inset:12px;grid-template-columns:auto minmax(0,1fr);align-items:start;border-radius:16px}
  .privacy-card .privacy-actions{grid-column:1/-1;display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
  .privacy-card .privacy-action{white-space:normal;text-wrap:balance;padding-inline:8px}
 }
 @media(max-width:500px){
- dialog.privacy-settings{width:calc(100% - 24px);padding-right:12px}
  .privacy-card{inset-inline:12px;gap:10px;padding:10px 12px}
  .privacy-banner-icon{width:36px;height:36px;padding:8px;border-radius:10px}
  .privacy-card p{line-height:1.35}
 }
+
+/* Общая кнопка закрытия */
+dialog[open] button:is(.close.round,.privacy-close){
+ display:grid;place-items:center;box-sizing:border-box;cursor:pointer;
+ width:44px;height:44px;min-width:44px;min-height:44px;padding:0;
+ background:linear-gradient(145deg,#285255,#102b30 75%);color:#fffdf2;
+ border:0;border-radius:50%;box-shadow:inset 0 0 0 1px #fff5,0 3px 14px #06212833;
+ transition:box-shadow .3s,scale .2s;touch-action:manipulation
+}
+dialog[open] button:is(.close.round,.privacy-close) svg{width:44px;height:44px;display:block;pointer-events:none;color:inherit;transform:none}
+dialog[open] button:is(.close,.privacy-close) svg path{stroke:currentColor;stroke-width:1.75;stroke-dasharray:20;animation:drawSeaX .42s ease-out backwards}
+dialog[open] button:is(.close,.privacy-close) svg path:last-child{animation-delay:.09s}
+dialog[open] button:is(.close,.privacy-close) svg circle{transform-origin:22px 22px;transform:rotate(-25deg);transition:transform .65s cubic-bezier(.22,.7,.21,1);animation:seaOrbit .56s ease-out}
+@keyframes drawSeaX{from{stroke-dashoffset:20}to{stroke-dashoffset:0}}
+@keyframes seaOrbit{from{stroke-dashoffset:34;opacity:.1}to{stroke-dashoffset:0;opacity:1}}
+dialog[open] button:is(.close.round,.privacy-close):focus-visible{outline:2px solid #d6aa59;outline-offset:3px}
+@media(hover:hover){
+dialog[open] button:is(.close.round,.privacy-close):hover svg circle{transform:rotate(65deg)}
+dialog[open] button:is(.close.round,.privacy-close):hover{box-shadow:inset 0 0 0 1px #fff6,0 5px 16px #06212855}
+}
+dialog[open] button:is(.close.round,.privacy-close):active{scale:.91}
+@media(prefers-reduced-motion:reduce){
+dialog[open] button:is(.close.round,.privacy-close),dialog[open] button:is(.close.round,.privacy-close) svg *{animation:none!important;transition:none!important;scale:1!important;transform:none!important}
+}
+
+
+/* Cinema R2 */
+@media(min-width:741px){
+ body[data-theme] header .brand{font-size:clamp(17px,1.42vw,19px)}
+}
+html:not([data-key-nav]) body :is(button,a,select,summary,[tabindex],input:is([type=checkbox],[type=radio],[type=range])):focus,
+html:not([data-key-nav]) .capitalSwitch:has(:focus){outline:none!important}
+html[data-key-nav] body :is(button,a,select,summary,[tabindex]):focus-visible{outline:2px solid currentColor;outline-offset:2px}
+html[data-key-nav] body dialog[open] button:is(.close.round,.privacy-close):focus-visible{outline:2px solid #bf9147;outline-offset:2px}
+@media(hover:hover) and (prefers-reduced-motion:no-preference){
+ dialog[open] button:is(.close.round,.privacy-close) svg{transition:transform .55s cubic-bezier(.22,.7,.21,1)}
+ dialog[open] button:is(.close.round,.privacy-close):hover svg{transform:rotate(90deg)}
+}
+/* The first notice stays in the page. Preferences use a centered native dialog. */
+dialog.privacy-settings{
+ position:fixed;inset:0;margin:auto;box-sizing:border-box;width:min(475px,94vw);
+ max-height:90dvh;overflow:auto;overscroll-behavior:contain;padding:30px;text-align:left;
+ font:500 15px/1.5 M,sans-serif;letter-spacing:-.02em;color:#173338;
+ background:linear-gradient(125deg,#fffdf5,#f1ede2);border:1px solid #fff9;border-radius:22px;
+ box-shadow:0 12px 48px #071d2338,0 2px 6px #03151617
+}
+.privacy-settings::backdrop{background:#051f2577;backdrop-filter:blur(7px)}
+.privacy-settings>svg{display:block;color:#93682c}
+.privacy-settings h2{font:600 clamp(26px,4vw,34px)/1.1 M,sans-serif;letter-spacing:-.016em;margin:10px 0 18px}
+.privacy-settings p{font:500 14px/1.5 M,sans-serif;letter-spacing:-.01em;margin:12px 0}
+.privacy-settings a{color:#245655;text-decoration:underline;text-underline-offset:3px}
+.privacy-settings [data-privacy-status]{font-size:17px;font-weight:700}
+.privacy-settings [data-privacy-status]:empty{display:none}
+.privacy-settings .privacy-actions{margin-top:24px;flex-wrap:nowrap}
+.privacy-settings .privacy-action{font:650 14px M,sans-serif;padding:0 8px;min-width:0;height:46px;border:1px solid #45606366;border-radius:50px;background:transparent;color:inherit}
+.privacy-settings [data-privacy-save]{background:linear-gradient(135deg,#2c6766,#10353c);color:white}
+.privacy-settings .privacy-action:hover{box-shadow:0 3px 12px #16444635}
+.privacy-settings .privacy-close{position:absolute;right:15px;top:15px;overflow:clip;contain:paint}
+@media(max-width:720px){dialog.privacy-settings{padding:21px}}

@@ -29,14 +29,13 @@ const {createHash} = require('node:crypto');
       if (SEO_PAGES.includes(relative)) expected = Buffer.from(seoHTML(original.toString(), relative, ''));
       if (/\.(js|css)$/.test(relative)) expected = Buffer.from(await optimizeText(relative, original.toString()));
       let actual = await fs.readFile(path.join(outputRoot, relative));
-      if (relative === 'index.html') {
+      if (relative.endsWith('.html') && relative !== 'consent-personal-data.html') {
         let html = actual.toString();
-        for (const script of ['content-model.js', 'script.js']) {
-          const optimized = await fs.readFile(path.join(outputRoot, script));
-          const version = createHash('sha256').update(optimized).digest('hex').slice(0, 16);
-          const src = `src="${script}?v=${version}"`;
-          assert.ok(html.includes(src), 'The main page must reference the optimized script version');
-          html = html.replace(src, `src="${script}"`);
+        for (const [,file] of expected.toString().matchAll(/(?:src|href)="([\w./-]+\.(?:js|css))"/g)) {
+          const version = createHash('sha256').update(await fs.readFile(path.join(outputRoot,file))).digest('hex').slice(0,16);
+          const url = '"'+file+'?v='+version+'"';
+          assert.ok(html.includes(url),url);
+          html = html.replace(url,'"'+file+'"');
         }
         actual = Buffer.from(html);
       }

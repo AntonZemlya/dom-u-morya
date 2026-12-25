@@ -25,7 +25,7 @@ banner.setAttribute('aria-labelledby','privacy-banner-title');
 const analyticsCopy=(titleId)=>`
  <img class="privacy-banner-icon" src="/assets/analytics-icon.svg" width="48" height="48" alt="">
  <div class="privacy-banner-copy">
-  <h2 id="${titleId}">Аналитика</h2>
+  <div role="heading" aria-level="3" class="privacy-title" id="${titleId}">Аналитика</div>
   <p>Разрешить Яндекс Метрике вести статистику посещений?<br><a href="/consent-analytics.html">Подробнее об аналитике</a>.</p>
  </div>
 `;
@@ -39,7 +39,7 @@ const settings=document.createElement('dialog');settings.id='privacy-settings';s
 settings.innerHTML=`
  <button type="button" class="privacy-close" aria-label="Закрыть настройки аналитики"><svg aria-hidden="true" viewBox="0 0 44 44" fill="none" stroke-linecap="round"><circle cx="22" cy="22" r="20" stroke="#efcf90" stroke-dasharray="31 31.832" stroke-width="1.25"/><path d="M15.5 15.5L28.5 28.5"/><path d="M28.5 15.5L15.5 28.5"/></svg></button>
  <svg aria-hidden="true" viewBox="0 0 36 36" width="36" height="36" stroke="currentColor" fill="none" stroke-width="1.7" stroke-linecap="round"><path d="M7 22V14m7 6V7m7 11V12m7 6V4M3 26q4-3 8 0t8 0 8 0 7 0M8 31q4-3 8 0t8 0 6 0"/></svg>
- <h2 id="privacy-title">Настройки аналитики</h2>
+ <div role="heading" aria-level="3" class="privacy-title" id="privacy-title">Настройки аналитики</div>
  <p role="status" data-privacy-status></p>
  <p>Сайт работает и без Метрики. Выбор можно изменить внизу любой страницы. <a href="/consent-analytics.html" target="_blank" rel="noopener">Какие данные собираются</a></p>
  <p>Браузер запоминает ваш выбор на срок до 180 дней.</p>

@@ -16,7 +16,7 @@ for(const p of plans){assert.ok(html.includes(`data-lot-id="${p.id}"`));assert.o
 for(const c of M.categories(plans))assert.ok(html.includes(c.price));
 // Frozen hero: exact source and the three image hashes, independent of generated content.
 const {execFileSync}=require('node:child_process');const hero=html.match(/<section id="top"[\s\S]*?<\/section>/)[0];
-assert.equal(hash(hero),"fb05bf111fda1afbf61bcebfd4a8871b2eb792e8d80c5a62fcb2b50365d7b105","Cinema v30 hero");
+assert.equal(hash(hero),"7d16662c2d775eb32dce969326dd53e499ba6931678d2b5505071722a3527847","Cinema v36 hero with shortened H1");
 for(const name of ['hero-desktop.webp','hero-tablet.webp','hero-mobile.webp'])assert.equal(hash(fs.readFileSync(path.join(root,'assets',name))),hash(execFileSync('git',['show','b63b88e:assets/'+name],{cwd:root,maxBuffer:5*1024*1024})));
 // The new, owner-approved album is additive; the full old catalogue/media remain frozen.
 const oldMedia=JSON.parse(execFileSync('git',['show','3ce9464:data/media.json'],{cwd:root,encoding:'utf8'}));

@@ -3,8 +3,25 @@ const assert=require('node:assert/strict'),fs=require('fs'),path=require('path')
 const {root,server,browser,stable,maskMap}=require('./helpers.cjs');
 (async()=>{const site={url:previewURL},b=await browser();try{
 for(const width of [1440,768,390,320])for(const js of [true,false]){
- const c=await b.newContext({viewport:{width,height:844},javaScriptEnabled:js,reducedMotion:'reduce'}),p=await c.newPage();await maskMap(p);await p.goto(site.url);if(js)await stable(p);else await p.waitForFunction(()=>document.fonts.status==='loaded');
- assert.equal(await p.locator('h1').count(),1);assert.equal(await p.locator('h1').textContent(),'ЖК «Дом у моря» — Мариуполь, первая береговая линия');assert.equal(await p.locator('h1').isVisible(),true);assert.equal(await p.locator('#top').getAttribute('aria-labelledby'),await p.locator('h1').getAttribute('id'));
+ const c=await b.newContext({viewport:{width,height:844},javaScriptEnabled:js,reducedMotion:'reduce'}),p=await c.newPage();await maskMap(p);const initial=await p.goto(site.url);if(js)await stable(p);else await p.waitForFunction(()=>document.fonts.status==='loaded');
+ assert.equal(await p.locator('h1').count(),1);assert.equal(await p.locator('h1').textContent(),'ЖК «Дом у моря» Мариуполь');assert.equal(await p.locator('h1').isVisible(),true);assert.equal(await p.locator('#top').getAttribute('aria-labelledby'),await p.locator('h1').getAttribute('id'));
+ const headings=await p.evaluate(html=>{
+   const read=d=>Array.from(d.querySelectorAll('h1,h2'),e=>e.textContent.trim())
+   return [read(new DOMParser().parseFromString(html,'text/html')),read(document)]
+ },await initial.text())
+ assert.deepEqual(headings[1],headings[0])
+ assert.equal(await p.locator('#plans h2').textContent(),'Квартиры и цены')
+ assert.equal(await p.locator('#pricing h2').textContent(),'Способы покупки')
+ if(js)await p.evaluate(()=>{
+   const original=[...document.querySelectorAll('h1,h2')]
+   for(const action of ['filter','program','month','dest']){
+     const button=document.querySelector('[data-do="'+action+'"][data-id="1"]')
+     if(!button)throw Error('Missing control: '+action)
+     button.click()
+     const current=document.querySelectorAll('h1,h2')
+     if(current.length!==original.length||original.some((node,i)=>node!==current[i]))throw Error('Heading replaced by '+action)
+   }
+ })
  const issues=await p.evaluate(()=>{
  const errors=[];for(const i of document.images){if(i.id==='lightbox-asset')continue;if(!i.hasAttribute('alt'))errors.push('alt '+i.src);if((!i.hasAttribute('width')||!i.hasAttribute('height'))&&!(i.clientWidth&&i.clientHeight)&&!i.closest('[hidden],details,.nextshot,.roomTrack,.folioTrack'))errors.push('size '+i.src)}
  for(const a of document.querySelectorAll('a[href^="#"]'))if(!document.getElementById(a.hash.slice(1)))errors.push(a.hash);

@@ -22,7 +22,7 @@
 }
 .privacy-card[hidden]{display:none}
 .privacy-banner-icon{display:block;width:48px;height:48px;padding:11px;background:#ece4d6;border-radius:14px}
-.privacy-card h2{font:600 20px/1.1 Newsreader,"Times New Roman",serif;margin:0}
+.privacy-card .privacy-title{font:600 20px/1.1 Newsreader,"Times New Roman",serif;margin:0}
 .privacy-card p{font-size:14px;line-height:1.25;margin:0;color:#353a39}
 .privacy-banner-copy{min-width:0;display:grid;gap:3px}
 .privacy-card .privacy-actions{flex-wrap:nowrap;gap:16px}
@@ -103,7 +103,7 @@ dialog.privacy-settings{
 }
 .privacy-settings::backdrop{background:#051f2577;backdrop-filter:blur(7px)}
 .privacy-settings>svg{display:block;color:#93682c}
-.privacy-settings h2{font:600 clamp(26px,4vw,34px)/1.1 M,sans-serif;letter-spacing:-.016em;margin:10px 0 18px}
+.privacy-settings .privacy-title{font:600 clamp(26px,4vw,34px)/1.1 M,sans-serif;letter-spacing:-.016em;margin:10px 0 18px}
 .privacy-settings p{font:500 14px/1.5 M,sans-serif;letter-spacing:-.01em;margin:12px 0}
 .privacy-settings a{color:#245655;text-decoration:underline;text-underline-offset:3px}
 .privacy-settings [data-privacy-status]{font-size:17px;font-weight:700}

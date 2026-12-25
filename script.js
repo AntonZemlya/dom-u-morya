@@ -409,7 +409,9 @@ function galleryPane(i){
  if(el.classList.contains('portrait'))el.style.setProperty('--tone','url("'+new URL(gallery[i][0],document.baseURI).href+'")')
  return el
 }
-function progress(){let m=months[month],pics=albums[m],one=pics[shot];return `${tag('Фотоотчёт · '+m)}<div class="heading"><h2>Ход строительства</h2>${controls('month',month,months.length)}</div><div class="timeline">${months.map((t,i)=>btn('time',t.split(' ')[0],month===i?'on':'',i)).join('')}</div>
+function progress(){let m=months[month],pics=albums[m],one=pics[shot];$('#progress .tag').textContent='Фотоотчёт · '+m
+ $('#progress .controls span').textContent=num(month+1)+' / '+num(months.length)
+ return `<div class="timeline">${months.map((t,i)=>btn('time',t.split(' ')[0],month===i?'on':'',i)).join('')}</div>
 <div class="milestone"><h3>${diary[month][0]}</h3><p>${diary[month][1]}</p></div><div class="report" data-swipe="shot"><div class="viewer">${photo(one[0],one[1])}${control('zoom','Открыть фото строительства','build',0,'enlarge')}</div><div><div class="storytext" aria-live="polite"><h3>${one[1]}</h3><p>${one[2]}</p></div><div class="thumbnails">${pics.map(([src,t],i)=>btn('thumb',photo(src.replace('-1000','-640'),t),shot===i?'active':'',i)).join('')}</div>${controls('shot',shot,pics.length)}</div></div>`}
 let coverDeck,galleryDeck,lightDeck,roomDeck
 const still={get matches(){return reduced()||effect===4}}
@@ -545,7 +547,7 @@ function repaint(id,dir=1,context=id){
  const e=$('#'+id),q=id==='finish'?'.finishframe':'.viewer'
  const past=capture(e.querySelector(q))
  const last=document.activeElement, key=e.contains(last)&&last.dataset.do?[last.dataset.do,last.dataset.id]:null
- e.innerHTML=sections[id]()
+ renderSection(id)
  film(e.querySelector(q),past,dir,context)
  if(key)e.querySelector('[data-do="'+key[0]+'"][data-id="'+key[1]+'"]')?.focus({preventScroll:true})
 }
@@ -572,9 +574,11 @@ function card(f){
  ${actions(f)}</div>`
 }
 function plans(){
- if(!flats.length)return '<h2>Квартиры и цены</h2><p>Наличие и цены уточняются.</p>'+btn('lead','Уточнить наличие','pill')
+ if(!flats.length)return '<p>Наличие и цены уточняются.</p>'+btn('lead','Уточнить наличие','pill')
  const n=[budget!=20,seaOnly,exactFloor>0,sorted!=='price_rub'].filter(Boolean).length
- return `${tag(ContentModel.esc(asOf))}<div class="heading"><h2>Квартиры и цены</h2><span>Квартир · ${flats.length} · Планировок · ${new Set(flats.map(f=>f.plan_group_id)).size}${selected?" · от "+money(flats[0].price_rub):""}</span></div>
+ $('#plans-date').textContent=asOf
+ $('#plans-summary').textContent=`Квартир · ${flats.length} · Планировок · ${new Set(flats.map(f=>f.plan_group_id)).size}${selected?" · от "+money(flats[0].price_rub):""}`
+ return `
  ${intent?'<div class="picknotice">Выберите квартиру для расчёта. Нажмите «Выбрать для расчёта» под ценой.'+btn('payment','Вернуться к расчёту','line')+'</div>':''}
  <div class="filters"><div>${['Все',...labels].map((t,i)=>btn('filter',t,i-1===filter?'on':'',i-1)).join('')}</div>
  ${btn('saved','Избранное · '+likes.size,favoritesOnly?'on':'')}<button data-do="toggleFilters" aria-expanded="${detailsOpen}" aria-controls="extraFields">${detailsOpen?'Свернуть':'Фильтры'}${n?' · '+n:''} ${icon('tune')}</button></div>
@@ -632,9 +636,9 @@ function receipt(){
 }
 const pluralYears=n=>n%100>=11&&n%100<=14?'лет':n%10===1?'год':[2,3,4].includes(n%10)?'года':'лет'
 function pricing(){
- if(!selected)return '<h2>Способы покупки</h2>'+btn('lead','Уточнить условия','pill')
+ if(!selected)return btn('lead','Уточнить условия','pill')
  const f=selected, x=financial()
- return `${tag('Способы покупки')}<h2>Три способа стать владельцем</h2><div class="ways">${methods.map(([t,b,d],i)=>`<button data-do="program" data-id="${i}" aria-pressed="${method===i}"><strong>${b}</strong><b>${t}</b><span>${d}</span></button>`).join('')}</div>
+ return `<div class="ways">${methods.map(([t,b,d],i)=>`<button data-do="program" data-id="${i}" aria-pressed="${method===i}"><strong>${b}</strong><b>${t}</b><span>${d}</span></button>`).join('')}</div>
  <div class="funds"><div><div class="chosen">${photo(cleanPlan(f),planDescription(f))}<div>${tag('Квартира № '+f.number+' · '+f.floor+' этаж · '+area(f))}<h3>${money(f.price_rub)}</h3>${btn('choose','Сменить планировку','line')}</div></div>
  ${x.full?'<h3>Оплата без ипотеки</h3><p>Проверьте цену, реквизиты счёта эскроу и срок перечисления средств в договоре.</p>':`<div class="setting">
  <label for="own">Собственные средства</label><div class="unit"><input id="own" type="text" class="rubles" autocomplete="off" inputmode="numeric" value="${rubles(x.cash)}"><span>₽</span></div>
@@ -776,7 +780,8 @@ const seaBrand=`<svg class="seaMark" viewBox="0 0 64 52" fill="none" aria-hidden
 </svg><span class="seaName"><span class="seaTitle">Дом у моря</span><i aria-hidden="true"></i><small>Жилой комплекс</small></span>`
 const receiver='<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M7.6 3.2c-.9-1.6-4.9.4-4.9 2.8 0 6.4 8.6 15.1 15.2 15.1 2.4 0 4.3-3.9 2.8-4.9l-3.6-2a1.6 1.6 0 0 0-2 .3l-1.5 1.6a16.2 16.2 0 0 1-5.8-5.8l1.5-1.6a1.65 1.65 0 0 0 .3-2z"/><path d="M14 3a8 8 0 0 1 7 7M14 7a4 4 0 0 1 3 3"/></svg>'
 const callLink=`<a class="phone" aria-label="Позвонить +7 (952) 956-88-75" href="tel:+79529568875">${receiver}<span>+7 (952) 956-88-75</span></a>`
-function locationPart(){let [name,n,how,d]=points[point];return `<div class="shore">${photo(coast,'Прогулка вдоль берега','back')}<div class="wash"></div><div>${tag('Приморский район')}<h2>Вдоль моря</h2><p class="shoreAddress">Мариуполь, пр. Адмирала Лунина, 25</p><a class="photoAction" href="https://yandex.ru/maps/?rtext=47.067329%2C37.50867~${encodeURIComponent('Мариуполь, '+name)}&rtt=${point?'auto':'pd'}" target="_blank" rel="noopener"><svg viewBox="0 0 24 24"><path d="M20 10c0 5-8 12-8 12S4 15 4 10a8 8 0 1 1 16 0Z"/><circle cx="12" cy="10" r="2.8"/></svg>Маршрут в Яндекс Картах</a></div></div><div class="near"><div class="dest">${points.map(([t,m,w],i)=>btn('dest',`<span>${t}</span><b>${m} мин ${w}</b>`,point==i?'on':'',i)).join('')}</div><div id="journey" data-swipe="journey"><strong>${n} мин</strong> <b>${how}</b><p>${d}</p></div><small>Время в пути от ЖК указано ориентировочно. Расстояние до пляжа зависит от выбранного спуска.</small></div>`}
+function locationPart(){let [name,n,how,d]=points[point];$('#place .photoAction').href=`https://yandex.ru/maps/?rtext=47.067329%2C37.50867~${encodeURIComponent('Мариуполь, '+name)}&rtt=${point?'auto':'pd'}`
+ return `<div class="near"><div class="dest">${points.map(([t,m,w],i)=>btn('dest',`<span>${t}</span><b>${m} мин ${w}</b>`,point==i?'on':'',i)).join('')}</div><div id="journey" data-swipe="journey"><strong>${n} мин</strong> <b>${how}</b><p>${d}</p></div><small>Время в пути от ЖК указано ориентировочно. Расстояние до пляжа зависит от выбранного спуска.</small></div>`}
 const byView=(f,k)=>hasSea(f)&&(k===1||f.features.includes('Вид на город'))
 document.addEventListener('toggle',event=>{
  const item=event.target
@@ -792,13 +797,22 @@ function results(){let a=list();return `<div class="count">Найдено · ${a
 function show(html,cls=''){closeDeck();dlg.className=cls;dlg.setAttribute('aria-label',cls==='navdlg'?'Меню сайта':cls==='light'?'Просмотр изображения':'Дом у моря');dlg.querySelector('article').innerHTML=html;if(!dlg.open)dlg.showModal();else{const icon=dlg.querySelector(".close svg");if(icon)icon.replaceWith(icon.cloneNode(true))}dlg.scrollTop=0}
 
 const sections={place:locationPart,plans,pricing,progress}
+// Preserve the server-rendered heading and update only its following siblings.
+const staticEnd={plans:'.heading',pricing:'.pricingTitle',progress:'.heading',place:'.shore'}
+function renderSection(id){
+ const section=$('#'+id)
+ const end=section.querySelector(staticEnd[id]) || section.querySelector('h2')
+ const markup=sections[id]()
+ while(end.nextSibling)end.nextSibling.remove()
+ end.insertAdjacentHTML('afterend',markup)
+}
 function init(){
   coverDeck?.destroy();galleryDeck?.destroy();roomDeck?.destroy()
   scene=0
 
   $('[data-do=compare]').hidden=!comparable()
-  $('#plans').innerHTML=plans()
-  $('#pricing').innerHTML=pricing()
+  renderSection('plans')
+  renderSection('pricing')
   initDecks()
   $('.menu').setAttribute('aria-label','Меню')
   syncHead()

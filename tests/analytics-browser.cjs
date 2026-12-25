@@ -135,7 +135,8 @@ async function freePort(){return new Promise(r=>{const s=net.createServer();s.li
   assert.equal(await p.locator('#privacy-settings').isVisible(),false);assert.equal(off.requests.length,0);assert.equal(off.operations.length,0);assert.deepEqual(off.errors,[]);
   summaries.push({scenario:'preview OFF allow/withdraw/re-grant/reload + legacy pending recovery on all four documents',status:'PASS',serverRequests:0});console.log('PASS preview OFF re-grant and document links');await off.context.close();
   for(const target of [origin+'/?phone=70000000000',origin+'/?utm_campaign=private_name',origin+'/#PRIVATE_TOKEN']){
-   const f=await fixture();await f.p.goto(target);await f.p.locator('#cookie-accept').click();await f.p.waitForTimeout(70);assert.equal(f.requests.length,0);assert.equal(f.operations.length,0);await f.context.close();
+   const f=await fixture();await f.p.goto(target);await f.p.locator('#cookie-accept').click();if(target.includes('#')){await f.p.waitForTimeout(100);assert.equal(f.requests.length,0);assert.equal(f.operations.length,0);}
+   else {await f.p.waitForFunction(()=>window.__calls.some(a=>a[1]==='hit'));assert.equal(await f.p.evaluate(()=>window.__calls.find(a=>a[1]==='hit')[2]),origin+'/');}await f.context.close();
   }
   for(const failure of ['before-write','after-write']){
    const f=await fixture(),{p}=f;
@@ -212,11 +213,11 @@ async function freePort(){return new Promise(r=>{const s=net.createServer();s.li
   if(vendor){
    for(const [target,referrer] of [[origin+'/?utm_source=estatepartner&utm_campaign=dom_u_morya&yclid=1234567890123456789#plans','https://chatgpt.com/'],[origin+'/?token=PRIVATE_TOKEN',''],[origin+'/','https://chatgpt.com/c/PRIVATE_TOKEN']]){
     const f=await fixture({real:true});await f.p.goto(target,referrer?{referer:referrer}:{});await f.p.locator('#name-input').fill('PRIVATE_NAME_SENTINEL');await f.p.locator('#phone-input').fill('70000000000');await f.p.evaluate(()=>document.title='PRIVATE_TITLE_SENTINEL');await f.p.locator('#cookie-accept').click();
-    if(target.includes('PRIVATE')||referrer.includes('PRIVATE')){await f.p.waitForTimeout(100);assert.equal(f.requests.length,0);}else{
+    {
      await f.p.waitForFunction(()=>window.__calls.some(a=>a[1]==='hit'));await f.p.waitForTimeout(500);
      const payload=JSON.stringify(f.requests);const token=await f.p.evaluate(()=>JSON.parse(localStorage.getItem('domUMorya_analyticsConsent_v1')).token);assert.ok(!payload.includes(token));assert.ok(!payload.includes('PRIVATE'));assert.ok(!payload.includes('70000000000'));const watch=f.requests.filter(r=>r.url?.includes('/watch/'));
      assert.equal(watch.filter(r=>new URL(r.url).searchParams.get('nohit')!=='1').length,1,'One actual counted pageview');
-     for(const request of watch)for(const key of ['page-url','page-ref'])assert.ok(!(new URL(request.url).searchParams.get(key)||'').includes('#'),'No fragment in vendor URL/referrer');assert.ok(watch.some(r=>new URL(r.url).searchParams.get('page-url')?.includes('utm_campaign=dom_u_morya')),'Actual attribution preserved');
+     for(const request of watch)for(const key of ['page-url','page-ref'])assert.ok(!(new URL(request.url).searchParams.get(key)||'').includes('#'),'No fragment in vendor URL/referrer');assert.ok(watch.some(r=>new URL(r.url).searchParams.get('page-url')===target.split('#')[0].replace('?token=PRIVATE_TOKEN','')),'Actual attribution preserved');
      await f.p.locator('#name-input').fill('PRIVATE_NAME_SENTINEL');await f.p.locator('#phone-input').fill('70000000000');await f.p.waitForTimeout(300);
      assert.ok(!JSON.stringify(f.requests).includes('PRIVATE_NAME_SENTINEL'));assert.ok(!JSON.stringify(f.requests).includes('70000000000'));
      summaries.push({scenario:'actual-vendor-intercepted',vendorSha256:createHash('sha256').update(vendor).digest('hex'),watchRequests:watch.length,status:'PASS'});

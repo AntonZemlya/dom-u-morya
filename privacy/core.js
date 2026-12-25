@@ -94,7 +94,7 @@ export function safeReferrer(raw,origin){
 }
 
 // METRIKA-025. Never pass the original query or referrer to the counter.
-function cleanSource(raw, origin) {
+function cleanSource(raw) {
   if (!raw) return '';
   try {
     const u = new URL(raw);
@@ -104,26 +104,34 @@ function cleanSource(raw, origin) {
     }
   } catch { /* No reliable source. */ }
   // An empty override may make the vendor read document.referrer again.
-  return origin + '/';
+  return 'about:blank';
 }
 
 function cleanLanding(input, validate) {
   const clean = new URL(input.origin + input.pathname);
   const seen = new Set();
   for (const pair of input.search.slice(1).split('&')) {
-    const name = pair.split('=', 1)[0];
+    const key = pair.split('=', 1)[0];
+    let name;
+    try { name = decodeURIComponent(key).toLowerCase(); } catch { continue; }
     if (!/^(?:yclid|ymclid|ysclid|gclid|yqrid|yzclid|utm_(?:source|medium|campaign|content|term))$/.test(name)) continue;
     if (seen.has(name)) {
       clean.searchParams.delete(name);
       continue;
     }
     seen.add(name);
-    if (pair.length > 1024 || /[\r\n\t?#]/.test(pair)) continue;
+    // Учитываем закодированный дубль, но принимаем только каноническое имя.
+    if (key !== name || !pair.includes('=') || pair.length > 1024 || /[\r\n\t?#]/.test(pair)) continue;
     const candidate = new URL(clean.origin + clean.pathname + '?' + pair);
     const record = validate(candidate);
     if (!record?.url) continue;
     const value = new URL(record.url).searchParams.get(name);
-    if (value !== null) clean.searchParams.set(name, value);
+    if (value === null) continue;
+    const digits = value.replace(/[_. -]/g, '');
+    const direct = name === 'utm_content' && /^g[1-9]\d{0,19}_a[1-9]\d{0,19}_r\d{1,10}$/.test(value);
+    if (!direct && /\d{10}/.test(digits) &&
+        (name.startsWith('utm_') || !/^\d{12,24}$/.test(value))) continue;
+    clean.searchParams.set(name, value);
   }
   return clean;
 }
@@ -134,7 +142,7 @@ export function safePage(location, origin, context) {
   const result = validate(route);
   if (!result) return null;
   const clean = cleanLanding({origin, pathname: route.pathname, search: location.search || ''}, validate);
-  return {...result, url: clean.href, referer: cleanSource(context.referrer, origin)};
+  return {...result, url: clean.href, referer: cleanSource(context.referrer)};
 }
 
 function validatePage(location,origin,context){

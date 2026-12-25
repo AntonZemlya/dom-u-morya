@@ -17,12 +17,12 @@ body[data-theme="2"] .projectTitle{row-gap:3px}
 .upsea.visible{opacity:1;visibility:visible;transform:none}
 .upsea svg{width:44px;height:44px;display:block}
 .upsea .progressArc{stroke-dashoffset:var(--remaining,100);stroke-linecap:round}
-.upsea .sun{transition:transform .65s var(--ease)}
-.upsea:hover .sun{transform:translateY(-3px)}
+
+
 [data-theme="1"] .upsea{color:#fff4db;background:#10252dea;box-shadow:0 8px 32px #0519221a,inset 0 0 0 1px #ffffff38}
-[data-theme="1"] .upsea .sun{color:#efc58d}
+
 [data-theme="2"] .upsea{border-radius:8px;background:#faf9f5f5}
-[data-theme="2"] .upsea .sun{color:#9e371d}
+
 body:has(.fold) .upsea{bottom:86px}
 body:has(dialog[open]) .upsea{visibility:hidden}
 body[data-theme] #rental{display:grid;grid-template-columns:1fr 1.06fr;gap:clamp(58px,8vw,170px);align-items:center;background:#e8e4da;color:#202e2f;--line:#142a2a3d;--accent:#253836;--contrast:white}
@@ -114,7 +114,7 @@ dialog.request{width:min(1020px,94vw);max-width:94vw;max-height:94svh;color:#182
 @media(max-width:710px){
  .upsea{bottom:calc(74px + env(safe-area-inset-bottom));padding:4px;border-radius:50%}
  .upsea svg{width:42px;height:42px}
- .upsea span{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
+
  .mast .projectTitle{row-gap:7px}
  body[data-theme] .rentCopy h2{font-size:clamp(42px,10vw,62px)}
  .rentCopy .rentIntro{font-size:18px;line-height:1.55;margin:22px 0 32px}
@@ -144,7 +144,7 @@ dialog.request{width:min(1020px,94vw);max-width:94vw;max-height:94svh;color:#182
  #requestForm .demoNote{font-size:12px}
  .navmore{gap:14px}
 }
-@media(prefers-reduced-motion:reduce){.upsea,.upsea .sun{transition:none}}
+@media(prefers-reduced-motion:reduce){}
 #requestForm small[hidden]{display:none}
 #requestForm small{opacity:1}
 #requestForm label.agreement{align-items:flex-start}
@@ -167,4 +167,13 @@ dialog.request{width:min(1020px,94vw);max-width:94vw;max-height:94svh;color:#182
 @media(max-width:355px){
  body:has(.upsea.visible) aside:not(.fold) button{font-size:10px;padding-inline:4px}
  body:has(.upsea.visible) aside:not(.fold) button:last-child{font-size:16px}
+}
+
+body[data-theme="1"] a.upsea{width:48px;height:48px;padding:0;justify-content:center;border-radius:50%;background:#10252df2;box-shadow:0 3px 14px #06181f24;color:#fffaf0}
+body[data-theme="1"] a.upsea svg{width:100%;height:100%}
+.upsea .progressArc{color:#eed09c}
+@media(max-width:740px){body[data-theme="1"] a.upsea{width:44px;height:44px}}
+@media(hover:hover) and (prefers-reduced-motion:no-preference){
+ .upsea .upArrow{transition:transform .24s ease}
+ .upsea:hover .upArrow{transform:translateY(-2px)}
 }

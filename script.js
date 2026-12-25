@@ -807,7 +807,7 @@ function syncHead(){
  const anchor=$('.upsea')
  const limit=document.documentElement?.scrollHeight-innerHeight
  if(limit>0){
- const visible=scrollY>innerHeight*.72 && $('footer').getBoundingClientRect().top>=innerHeight
+ const visible=scrollY>innerHeight*.72
  anchor.style.setProperty('--remaining',String(Math.max(0,100-scrollY/limit*100)))
  if(anchor.classList.contains('visible')!==visible){
  anchor.tabIndex=visible?0:-1

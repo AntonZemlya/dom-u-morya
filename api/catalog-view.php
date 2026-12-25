@@ -87,7 +87,7 @@ function priceDate(array $active): string {
         || count($snapshot['offers']) !== count($snapshot['lots'])) {
         return 'Информация по состоянию на '.$date->format('d.m.Y');
     }
-    return 'Цены и наличие проверены по данным застройщика '.$date->format('d.m.Y').' в '.$date->format('H:i').' МСК';
+    return 'Цены и наличие актуальны на '.$date->format('d.m.Y').'.';
 }
 
 // RPM may supply cached markup generated before the current site release.

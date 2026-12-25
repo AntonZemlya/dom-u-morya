@@ -79,15 +79,17 @@ def exercise_live_catalog(base, doc, get, loopback):
     verify_catalog_page(body, headers, sha)
     assert 'Ассортимент уточняется'.encode() not in body
     stamp = time.gmtime(now+10800)
-    fresh_label = time.strftime('Цены и наличие проверены по данным застройщика %d.%m.%Y в %H:%M МСК', stamp)
+    fresh_label = time.strftime('Цены и наличие актуальны на %d.%m.%Y.', stamp)
     assert fresh_label.encode() in body
     state.update(checked_at=now+120, published_checked_at=now+120)
     store.save(state)
     code, headers, body_updated = get(core.ORIGIN+'/')
     assert code == 200 and headers['X-Dom-Catalog-Snapshot'] == version
     stamp = time.gmtime(now+120+10800)
-    assert time.strftime('Цены и наличие проверены по данным застройщика %d.%m.%Y в %H:%M МСК', stamp).encode() in body_updated
-    assert body_updated != body
+    assert time.strftime('Цены и наличие актуальны на %d.%m.%Y.', stamp).encode() in body_updated
+    # A same-day recheck changes the exact HTTP timestamp but not the date-only caption.
+    assert headers['X-Dom-Catalog-Checked-At'] == time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(now+120))
+    assert (body_updated != body) == (time.strftime('Цены и наличие актуальны на %d.%m.%Y.', stamp) != fresh_label)
     payload = json.loads(re.search(rb'<script id="site-data" type="application/json">(.*?)</script>', body, re.S)[1])
     assert len(payload['apartments']) == len(lots) and all(lot['developer_availability'] == 'InStock' for lot in payload['apartments'])
     timing = measure_root(get)
@@ -130,7 +132,7 @@ def exercise_live_catalog(base, doc, get, loopback):
     verify_catalog_page(body, headers, sha)
     assert time.strftime('Информация по состоянию на %d.%m.%Y', stamp).encode() in body
     assert headers['X-Dom-Catalog-Checked-At'] == time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(now+120))
-    assert 'Цены и наличие проверены'.encode() not in body
+    assert 'Цены и наличие актуальны'.encode() not in body
     result = subprocess.check_output([php_cli,'-r',program,str(doc),lots[0]['id'],str(lots[0]['price_rub'])])
     assert result.strip() == b'409:catalog_unconfirmed'
     store.save(dict(state, source_ok=True, checked_at=now-36*3600-1, published_checked_at=now-36*3600-1))

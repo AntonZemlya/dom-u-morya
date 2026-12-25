@@ -82,7 +82,7 @@ async function blocked(tab) {
     await blocked(website);
 
     const active = await open(context, 'confirmed');
-    assert.match(await active.locator('#plans .tag').first().textContent(), /Цены и наличие проверены.*МСК/);
+    assert.match(await active.locator('#plans .tag').first().textContent(), /Цены и наличие актуальны на \d{2}\.\d{2}\.\d{4}\./);
     assert.doesNotMatch(await active.locator('#plans').textContent(), /Ассортимент уточняется|ошибка импорта/);
     assert.equal(await active.locator('.chosen h3').textContent().then(t=>t.replace(/\D/g,'')), price);
     await download(active);
@@ -96,7 +96,7 @@ async function blocked(tab) {
     assert.equal(response.status(), 200);
     assert.equal(response.headers()['x-dom-catalog-status'], 'confirmed');
     assert.equal(await html.locator('#plans-grid article').count(), 27);
-    assert.match(await html.locator('#catalog-checked-at').textContent(), /Цены и наличие проверены.*МСК/);
+    assert.match(await html.locator('#catalog-checked-at').textContent(), /Цены и наличие актуальны на \d{2}\.\d{2}\.\d{4}\./);
     const nextPrice = Number(price) + 11000;
     assert.equal(await html.locator('#price-range').inputValue(), String(nextPrice));
     assert.match(await html.locator(`[data-lot-id="${lotId}"] .plan-price`).textContent(),

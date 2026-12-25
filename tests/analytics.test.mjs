@@ -119,11 +119,11 @@ test('cancelled real adapter never evaluates late source; only known analytics s
 test('estate campaign/unknown neutral source/AI roots/advertising IDs work; private markers block raw context',()=>{
  for(const pathname of ['/','/index.html','/privacy.html','/consent-analytics.html'])for(const search of ['?utm_source=yandex_business&utm_campaign=dom_u_morya','?utm_source=estatepartner&utm_medium=referral&utm_campaign=new_flats_2026','?utm_source=chatgpt','?yclid=1234567890123456789','?utm_referrer=perplexity.ai']){
  const loc={pathname,search,hash:'#plans'},before=JSON.stringify(loc);assert.ok(safePage(loc,c.siteOrigin,{anchors:['plans'],referrer:'https://estatepartner.example/'}));assert.equal(JSON.stringify(loc),before);}
- for(const query of ['?phone=79529568875','?utm_campaign=private_name','?utm_campaign=79529568875','?utm_campaign=test%40example.invalid','?utm_source=yandex&token=private','?utm_source=yandex&utm_source=google'])assert.equal(safePage({pathname:'/',search:query},c.siteOrigin,{}),null);
- for(const raw of ['https://chatgpt.com/c/PRIVATE_TOKEN','https://partner.example/?email=PRIVATE_EMAIL'])assert.equal(safePage({pathname:'/',search:''},c.siteOrigin,{referrer:raw}),null);
+ for(const query of ['?phone=79529568875','?utm_campaign=private_name','?utm_campaign=79529568875','?utm_campaign=test%40example.invalid','?utm_source=yandex&token=private','?utm_source=yandex&utm_source=google'])assert.equal(safePage({pathname:'/',search:query},c.siteOrigin,{}).url,c.siteOrigin+(query.includes('&token')?'/?utm_source=yandex':'/'));
+ for(const raw of ['https://chatgpt.com/c/PRIVATE_TOKEN','https://partner.example/?email=PRIVATE_EMAIL'])assert.equal(safePage({pathname:'/',search:''},c.siteOrigin,{referrer:raw}).referer,new URL(raw).origin+'/');
  assert.equal(safePage({pathname:'/',hash:'#PRIVATE_TOKEN'},c.siteOrigin,{anchors:['plans']}),null);
- const internal=c.siteOrigin+'/?utm_source=estatepartner&utm_campaign=dom_u_morya';assert.equal(safePage({pathname:'/privacy.html'},c.siteOrigin,{referrer:internal}).referer,internal);
- assert.equal(safePage({pathname:'/privacy.html'},c.siteOrigin,{referrer:c.siteOrigin+'/?token=PRIVATE_TOKEN'}),null);
+ const internal=c.siteOrigin+'/?utm_source=estatepartner&utm_campaign=dom_u_morya';assert.equal(safePage({pathname:'/privacy.html'},c.siteOrigin,{referrer:internal}).referer,c.siteOrigin+'/');
+ assert.equal(safePage({pathname:'/privacy.html'},c.siteOrigin,{referrer:c.siteOrigin+'/?token=PRIVATE_TOKEN'}).referer,c.siteOrigin+'/');
 });
 test('receipt adapter checks operation/expiry and immutable server document matches public artifact',async()=>{
  const p={action:'validate',purpose:c.purpose,consentVersion:c.analyticsConsentVersion};

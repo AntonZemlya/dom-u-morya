@@ -35,7 +35,8 @@ const withFooter=(page,name)=>{
  return page.replace(region,`<!-- CONTENT:footer:start -->\n${footer}\n<!-- CONTENT:footer:end -->`);
 };
 
-const documents=['privacy.html','consent-personal-data.html','consent-analytics.html'].map(name=>{
+const documents=['privacy.html','consent-analytics.html'] // Personal consent is pinned as a complete document.
+.map(name=>{
  const original=fs.readFileSync(path.join(root,name),'utf8');return {name,original,html:withFonts(withFooter(original,name))};
 });
 const region=(name,text)=>{const re=new RegExp(`<!-- CONTENT:${name}:start -->[\\s\\S]*?<!-- CONTENT:${name}:end -->`);if(!re.test(html))throw Error('Missing region '+name);html=html.replace(re,`<!-- CONTENT:${name}:start -->\n${text}\n<!-- CONTENT:${name}:end -->`);};

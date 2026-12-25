@@ -1,6 +1,17 @@
 import {privacyConfig as c} from './config.js';
 import {createConsentController,createAnalyticsLifecycle,deploymentBlockers,safePage} from './core.js';
 import {createMetricaAdapter,createReceiptAdapter} from './metrica.js';
+// Keep the approved consent HTML intact. Enhance only its legacy navigation.
+const consentHeader=document.querySelector('body.legal-page header#site-header .header-bar');
+if(consentHeader) consentHeader.parentElement.outerHTML=`<header id="site-header"><a class="brand logo-link" href="/" aria-label="ЖК Дом у моря"><svg class="seaMark" viewBox="0 0 64 52" fill="none" aria-hidden="true">
+ <g stroke="currentColor" stroke-width="1.55" stroke-linejoin="round" stroke-linecap="round">
+ <path d="M14 37a22 22 0 1 1 36-2" stroke="#f3d9aa"/>
+ <path d="M22 36V20l11-9 5 5v21M26 36V17m4 20V14m3-3v27m5-12 5 4v9"/>
+ </g>
+ <path fill="currentColor" d="M0 44Q14 32 34 40T64 40Q53 51 32 44T0 44ZM4 47Q14 39 31 46T56 47Q47 55 30 49T4 47Z"/>
+</svg><span class="seaName"><span class="seaTitle">Дом у моря</span><i aria-hidden="true"></i><small>Жилой комплекс</small></span></a><a class="header-cta" href="/">На главную</a></header>`;
+const consentFooter=document.querySelector('body.legal-page footer.finale-footer');
+if(consentFooter) consentFooter.outerHTML=`<footer><a class="footer-brand" href="/">© 2026 ЖК «Дом у моря»</a><a href="mailto:info@anyara.ru">info@anyara.ru</a><a href="tel:+79529568875">+7 (952) 956-88-75</a><button type="button" data-privacy-settings>Настройки аналитики</button><small>Информация не является публичной офертой</small></footer>`;
 const deploymentOff=deploymentBlockers(c,location.hostname).length>0;
 const controller=createConsentController({config:c,storage:{getItem:k=>localStorage.getItem(k),setItem:(k,v)=>localStorage.setItem(k,v)},onChange:()=>sync()});
 // Snapshot authored IDs before any visitor input or third-party code can change the DOM.

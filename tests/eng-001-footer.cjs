@@ -11,6 +11,19 @@ const {root,server,browser,stable}=require('./helpers.cjs')
      await p.goto(site.url+'/'+file);await stable(p)
      if(await p.isVisible('#cookie-decline'))await p.click('#cookie-decline')
      const footer=p.locator('footer')
+     if(file==='index.html'){
+       await p.evaluate(()=>scrollTo({top:document.documentElement.scrollHeight,behavior:'instant'}))
+       const up=p.locator('.upsea.visible')
+       await up.waitFor()
+       const box=await up.boundingBox()
+       assert.ok(box.y+box.height<=900 && box.y>=0)
+       for(const link of await footer.locator('a,button').all()){
+         const rect=await link.boundingBox()
+         if(rect)assert.ok(rect.x+rect.width<=box.x,'clear return lane at '+width)
+       }
+       await up.click()
+       await p.waitForFunction(()=>scrollY<2)
+     }
      const text=await footer.textContent()
      for(const part of ['© 2026 ЖК «Дом у моря»','Информация не является публичной офертой'])assert.ok(text.includes(part),part)
      assert.doesNotMatch(text,/Агентство недвижимости|Застройщик ЖК|Саврасова|ОГРНИП|ИНН/)

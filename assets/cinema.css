@@ -1447,3 +1447,7 @@ body[data-theme="1"] a.upsea svg{width:100%;height:100%}
  .upsea .upArrow{transition:transform .24s ease}
  .upsea:hover .upArrow{transform:translateY(-2px)}
 }
+
+/* Keep footer links clear of the fixed return control. */
+body #contacts footer{padding-right:max(var(--x),calc(clamp(15px,2.4vw,52px) + 60px))}
+@media(max-width:740px){body #contacts footer{padding-right:64px}}

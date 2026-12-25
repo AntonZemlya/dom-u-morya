@@ -5,7 +5,7 @@ export const browserLots = apartments => apartments.map(({source_url, plans, ...
   plans: plans.map(({type, local_path}) => ({type, local_path})),
 }));
 
-export function catalogMarkup(apartments, groups) {
+export function catalogMarkup(apartments, groups, rpmSnapshot=false) {
  const date = apartments.map(lot=>lot.snapshot_date).sort().at(-1);
  const list = M.plans(apartments);
  const categories = M.categories(list);
@@ -21,7 +21,7 @@ export function catalogMarkup(apartments, groups) {
 <label class="sea-filter"><input type="checkbox" id="sea-filter">С видом на море</label><button type="button" id="reset-filters" class="view-chip">Сбросить</button>
 </div>
 <p id="catalog-result" class="content-note enhanced-only" role="status" aria-live="polite"></p>
-<div id="plans-grid" class="plans-grid plans-style-10">${categories.map((c,i)=>`<details class="static-category"${i===0?' open':''}><summary>${c.title} · ${c.count} предложений · ${c.price}</summary><div class="plans-grid">${list.filter(p=>p.category===c.key).map(p=>M.card(p)).join('')}</div></details>`).join('')}</div>
+<div id="plans-grid" class="plans-grid plans-style-10">${categories.map((c,i)=>`<details class="static-category"${i===0?' open':''}><summary>${c.title} · ${c.count} предложений · ${c.price}</summary><div class="plans-grid">${list.filter(p=>p.category===c.key).map(p=>M.card(p,'furnished',rpmSnapshot)).join('')}</div></details>`).join('')}</div>
 <button type="button" id="show-more-plans" class="view-chip enhanced-only" hidden>Показать ещё</button>
 <p class="catalog-footnote">Мебель на схемах — пример расстановки.<br><span id="catalog-checked-at">Информация по состоянию на ${M.displayDate(date)}</span></p>`;
 }

@@ -136,6 +136,19 @@ def exercise_live_catalog(base, doc, get, loopback):
     store.save(dict(state, source_ok=True, checked_at=now-36*3600-1, published_checked_at=now-36*3600-1))
     expired = get(core.ORIGIN+'/', 'HEAD')
     assert expired[0] == 200 and expired[1]['X-Dom-Catalog-Status'] == 'unconfirmed'
+    # No offers must not resurrect the bundled listings, even without JS.
+    empty = json.dumps(dict(schema=1, lots=[], browser=[], offers=[], date='2026-12-24')).encode()
+    empty_id = hashlib.sha256(empty).hexdigest()
+    atomic(store.snapshots/(empty_id+'.json'), empty)
+    store.save(dict(state, active=empty_id, source_ok=True))
+    status, headers, body = get(core.ORIGIN+'/')
+    assert status == 200 and headers['X-Dom-Catalog-Status'] == 'unconfirmed'
+    assert b'data-lot-id="' not in body and b'id="price-label"' not in body
+    assert b'"apartments":[]' in body and b'"offers":[]' in body
+    store.save(dict(state, source_ok=True))
+    status, headers, body = get(core.ORIGIN+'/')
+    assert status == 200 and headers['X-Dom-Catalog-Snapshot'] == version
+    assert expected_price.encode() in body
     return timing
 
 

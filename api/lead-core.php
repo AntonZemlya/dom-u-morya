@@ -121,7 +121,7 @@ function validate(string $raw): array {
     foreach (['email'=>254,'lotId'=>16,'category'=>8,'planView'=>16,'requestKind'=>8,'channel'=>16,'callTime'=>8,'website'=>100] as $k=>$max) $v[$k] = text($d[$k] ?? '', $max);
     if ($v['website'] !== '') reject(422, 'invalid_fields');
     if ($v['email'] !== '' && !filter_var($v['email'], FILTER_VALIDATE_EMAIL)) reject(422, 'invalid_fields');
-    foreach (['category'=>['','studio','1k','2k','3k','unsure'], 'planView'=>['','furnished','unfurnished','floor'], 'requestKind'=>['','general','plan','calc','full'], 'channel'=>['','Звонок','MAX','Telegram'], 'callTime'=>['','9-12','12-15','15-18']] as $key=>$values) {
+    foreach (['category'=>['','studio','1k','2k','3k','unsure'], 'planView'=>['','furnished','unfurnished','floor'], 'requestKind'=>['','general','plan','calc','full','remote','rental'], 'channel'=>['','Звонок','MAX','Telegram'], 'callTime'=>['','9-12','12-15','15-18']] as $key=>$values) {
         if (!in_array($v[$key], $values, true)) reject(422, 'invalid_fields');
     }
     $v['lot'] = null;
@@ -160,13 +160,21 @@ function validate(string $raw): array {
     if (isset($d['calculation'])) {
         if (!$d['calculation'] instanceof \stdClass) reject(422, 'invalid_fields');
         $c = (array)$d['calculation'];
-        if (array_diff(array_keys($c), ['price','downPct','term','rate','program']) || count($c) !== 5) reject(422, 'invalid_fields');
+        $exact = array_key_exists('cash', $c);
+        $fields = $exact ? ['price','cash','capital','term','rate','program'] : ['price','downPct','term','rate','program'];
+        if (array_diff(array_keys($c), $fields) || count($c) !== count($fields)) reject(422, 'invalid_fields');
+        if ($exact) {
+            if (!$v['lot'] || $v['requestKind'] !== 'calc' || !is_int($c['cash']) || !is_int($c['capital'])
+                || $c['cash'] < 0 || $c['capital'] < 0 || $c['cash'] + $c['capital'] >= $v['lot']['price_rub']) reject(422, 'invalid_fields');
+        }
         $prices = array_column($active['snapshot']['lots'] ?? [], 'price_rub');
         $priceBounds = [min([6_978_183, ...$prices]), max([20_000_000, ...$prices])];
-        foreach (['price'=>$priceBounds, 'downPct'=>[10,70], 'term'=>[3,30], 'rate'=>[2,20]] as $key=>[$min,$max]) {
+        $bounds = $exact ? ['price'=>$priceBounds,'term'=>[1,30],'rate'=>[0,50]]
+            : ['price'=>$priceBounds,'downPct'=>[10,70],'term'=>[3,30],'rate'=>[2,20]];
+        foreach ($bounds as $key=>[$min,$max]) {
             if ((!is_int($c[$key] ?? null) && !is_float($c[$key] ?? null)) || !is_finite((float)$c[$key]) || $c[$key] < $min || $c[$key] > $max) reject(422, 'invalid_fields');
         }
-        if (!is_int($c['price']) || !is_int($c['term']) || !is_int($c['downPct']) || !in_array($c['program'], ['regional','family','custom',null], true)) reject(422, 'invalid_fields');
+        if (!is_int($c['price']) || !is_int($c['term']) || (!$exact && !is_int($c['downPct'])) || !in_array($c['program'], ['regional','family','custom',null], true)) reject(422, 'invalid_fields');
         $c['program'] ??= 'custom'; // The existing manual-rate UI sends null.
         if ($v['lot'] && $c['price'] !== $v['lot']['price_rub']) reject(422, 'price_mismatch');
         $v['calculation'] = $c;
@@ -188,6 +196,8 @@ function message(array $v, string $id, int $now): array {
     if ($v['email'] !== '') $lines[] = 'E-mail: '.$v['email'];
     if ($v['channel'] !== '') $lines[] = 'Способ связи: '.$v['channel'];
     if ($v['callTime'] !== '') $lines[] = 'Удобное время: '.$times[$v['callTime']];
+    if ($v['requestKind'] === 'remote') $lines[] = 'Запрос на дистанционную покупку';
+    if ($v['requestKind'] === 'rental') $lines[] = 'Запрос на покупку для аренды';
     if ($v['requestKind'] === 'full') array_push($lines, '', 'Запрос', 'Полная оплата: актуальный прайс и условия.');
     if ($v['lot']) {
         $lot = $v['lot'];
@@ -205,7 +215,8 @@ function message(array $v, string $id, int $now): array {
         $term = $c['term'];
         $years = $term % 100 >= 11 && $term % 100 <= 14 ? 'лет' : match ($term % 10) { 1=>'год', 2,3,4=>'года', default=>'лет' };
         array_push($lines, '', 'Ипотечный расчёт', 'Стоимость для расчёта: '.$money($c['price']),
-            'Первоначальный взнос: '.$c['downPct'].'%', 'Срок: '.$term.' '.$years,
+            isset($c['cash']) ? 'Собственные средства: '.$money($c['cash']).($c['capital'] ? ', маткапитал: '.$money($c['capital']) : '')
+                : 'Первоначальный взнос: '.$c['downPct'].'%', 'Срок: '.$term.' '.$years,
             'Ставка: '.$number($c['rate']).'%', 'Программа: '.$programs[$c['program']],
             '', 'Расчёт предварительный и не является предложением банка.');
     }

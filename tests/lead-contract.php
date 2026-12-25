@@ -58,6 +58,15 @@ try {
     error(422,fn()=>request(['lotId'=>'unknown'])); error(422,fn()=>request(['category'=>'3k']));
     error(422,fn()=>request(['planView'=>'other'])); error(422,fn()=>request(['requestKind'=>'other']));
     error(400,fn()=>request([],['HTTP_IDEMPOTENCY_KEY'=>'']));
+    $exact=['price'=>7117760,'cash'=>1050000,'capital'=>450000,'term'=>1,'rate'=>0,'program'=>'custom'];
+    $input=array_replace($payload,['calculation'=>$exact,'requestKind'=>'calc']);
+    $validated=DomLead\validate(json_encode($input));
+    $body=DomLead\message($validated,'fixture',$now)['body'];
+    check(str_contains($body,'маткапитал') && str_contains($body,'Собственные средства'));
+    foreach ([-1,7117760,'1'] as $bad) {
+        $input['calculation']['capital']=$bad;
+        error(422,fn()=>DomLead\validate(json_encode($input)));
+    }
     $calc=['price'=>7117760,'downPct'=>20,'term'=>20,'rate'=>6,'program'=>'family'];
     error(422,fn()=>request(['calculation'=>array_replace($calc,['price'=>1])]));
     error(422,fn()=>request(['calculation'=>array_replace($calc,['price'=>7000000])]));

@@ -87,7 +87,9 @@ def exercise_live_catalog(base, doc, get, loopback):
     assert code == 200 and headers['X-Dom-Catalog-Snapshot'] == version
     stamp = time.gmtime(now+120+10800)
     assert time.strftime('Цены и наличие актуальны на %d.%m.%Y.', stamp).encode() in body_updated
-    assert body_updated != body
+    # A same-day recheck changes the exact HTTP timestamp but not the date-only caption.
+    assert headers['X-Dom-Catalog-Checked-At'] == time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(now+120))
+    assert (body_updated != body) == (time.strftime('Цены и наличие актуальны на %d.%m.%Y.', stamp) != fresh_label)
     payload = json.loads(re.search(rb'<script id="site-data" type="application/json">(.*?)</script>', body, re.S)[1])
     assert len(payload['apartments']) == len(lots) and all(lot['developer_availability'] == 'InStock' for lot in payload['apartments'])
     timing = measure_root(get)
